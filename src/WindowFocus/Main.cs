@@ -47,11 +47,6 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
                 long scanStart=Environment.TickCount64;
                 snapshot=registry.Scan();
                 desktopList=desktops.List();
-                if(desktopList.Count==0)
-                {
-                    var current=snapshot.FirstOrDefault(w=>w.CurrentDesktop==true && w.DesktopId!=Guid.Empty);
-                    if(current is not null)desktopList=new[]{new DesktopInfo(current.DesktopId,1,"Desktop 1")};
-                }
                 scannedAt=scanStart;
                 scannedGeneration=targetGeneration;
             }
@@ -126,7 +121,10 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
                 int? score=Search.Score(item,q,profiles.PreferNamed);
                 if(score.HasValue) list.Add(WindowResult(w,ds,score.Value));
             }
-            return list.OrderByDescending(r=>r.Score).ThenBy(r=>r.Title,StringComparer.CurrentCultureIgnoreCase).ToList();
+            foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
+                foreach(var result in duplicate)
+                    if(result.ContextData is OpenWindow window) result.SubTitle+=$" · HWND {window.Key.Handle.ToInt64():X}";
+            return list.OrderByDescending(r=>r.Score).ThenBy(r=>r.Title,StringComparer.CurrentCultureIgnoreCase).ThenBy(r=>r.RecordKey,StringComparer.Ordinal).ToList();
         }
         catch(Exception ex)
         {
@@ -150,7 +148,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     public List<Result> LoadContextMenus(Result selectedResult)
     {
         if(selectedResult.ContextData is not OpenWindow w) return new();
-        if(!WindowRegistry.Alive(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
+        if(!WindowIdentity.IsAlive(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
         if(w.Key.Marker==0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>

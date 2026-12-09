@@ -48,4 +48,5 @@ Assert(identity.RecordKey!=(identity with{Marker=891}).RecordKey,"Reused handle 
 Assert(!Identity.TryParse("0:22:33:4567:890",out _),"Reject null window handle");
 Assert(!Identity.TryParse("4D2:22:33:4567:0",out _),"Reject zero marker");
 Assert(!Identity.TryParse("not-an-identity",out _),"Reject malformed identity");
-Console.WriteLine("All Window Focus core tests passed.");
+NativeIdentityTests.Run(Assert);
+Console.WriteLine("All Window Focus tests passed.");

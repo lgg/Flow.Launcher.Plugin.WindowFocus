@@ -43,7 +43,7 @@ internal sealed class RecentWindows : IDisposable
         if (h == 0 || !Native.IsWindowVisible(h)) return;
         Native.GetWindowThreadProcessId(h, out uint pid);
         if (pid == 0 || pid == Environment.ProcessId) return;
-        var key = WindowRegistry.TryIdentity(h);
+        var key = WindowIdentity.TryGet(h);
         if (key is null || key.Marker == 0) return;
         lock (gate)
         {

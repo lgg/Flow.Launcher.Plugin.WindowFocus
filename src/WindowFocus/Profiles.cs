@@ -51,7 +51,7 @@ internal sealed class Profiles
     public bool CurrentOnly {get {lock(gate)return state.CurrentOnly;}}
     public void Set(Identity k,Profile p)
     {
-        if(k.Marker==0 || !WindowRegistry.Alive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
+        if(k.Marker==0 || !WindowIdentity.IsAlive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
         lock(gate)
         {
             var next=Clone();
@@ -97,7 +97,7 @@ internal sealed class Profiles
     {
         foreach(var key in next.Profiles.Keys.ToArray())
         {
-            if(!Identity.TryParse(key,out var identity) || identity is null || !WindowRegistry.Alive(identity)) next.Profiles.Remove(key);
+            if(!Identity.TryParse(key,out var identity) || identity is null || !WindowIdentity.IsAlive(identity)) next.Profiles.Remove(key);
         }
         if(LoadError is not null && File.Exists(path)) File.Copy(path,path+".invalid-"+DateTime.UtcNow.Ticks);
         Write(path,next);

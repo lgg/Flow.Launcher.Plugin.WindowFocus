@@ -9,7 +9,7 @@ internal sealed class WindowActions
     public WindowActions(DesktopService desktops) => this.desktops=desktops;
     public static nint Check(OpenWindow w)
     {
-        if(w.Key.Marker==0 || !WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The selected window has closed, changed, or cannot be safely identified. Search again; elevated windows may restrict access.");
+        if(w.Key.Marker==0 || !WindowIdentity.IsAlive(w.Key)) throw new InvalidOperationException("The selected window has closed, changed, or cannot be safely identified. Search again; elevated windows may restrict access.");
         return w.Key.Handle;
     }
     public void Focus(OpenWindow w)
@@ -25,7 +25,7 @@ internal sealed class WindowActions
         Native.SetForegroundWindow(h);
         for(int i=0;i<24;i++)
         {
-            if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The window closed during activation.");
+            if(!WindowIdentity.IsAlive(w.Key)) throw new InvalidOperationException("The window closed during activation.");
             if(Native.GetForegroundWindow()==h) return;
             if(i==8) Native.SetForegroundWindow(h);
             Thread.Sleep(15);
@@ -43,7 +43,7 @@ internal sealed class WindowActions
         Native.ShowWindowAsync(h,command);
         for(int i=0;i<20;i++)
         {
-            if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The window closed.");
+            if(!WindowIdentity.IsAlive(w.Key)) throw new InvalidOperationException("The window closed.");
             bool success=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h)&&(wasMinimized||!Native.IsZoomed(h)),_=>false };
             if(success) return;
             Thread.Sleep(15);

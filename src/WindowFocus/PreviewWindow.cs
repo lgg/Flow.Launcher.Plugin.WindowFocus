@@ -40,7 +40,7 @@ internal static class PreviewWindow
         }
         dialog.Content=new Grid{Children={fallback}};
         dialog.Loaded+=(_,_)=>{
-            if(!WindowRegistry.Alive(window.Key))return;
+            if(!WindowIdentity.IsAlive(window.Key))return;
             if(DwmRegisterThumbnail(new WindowInteropHelper(dialog).Handle,window.Key.Handle,out thumbnail)==0)Update();
         };
         dialog.SizeChanged+=(_,_)=>Update();

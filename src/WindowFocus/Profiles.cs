@@ -57,6 +57,7 @@ internal sealed class Profiles
         var normalized=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(var entry in value.MonitorNames) normalized[entry.Key]=entry.Value;
         value.MonitorNames=normalized;
+        if(value.Workspace is { } ws)value.Profiles=ws.Profiles.Where(p=>p.Binding is not null&&p.Details!=new Profile()).ToDictionary(p=>p.Binding!,p=>p.Details);
         return value;
     }
     private static string Key(Identity k) => k.RecordKey;
@@ -69,7 +70,8 @@ internal sealed class Profiles
     {
         if(m is null) return "Monitor ?";
         var current=Volatile.Read(ref state);
-        return (m.StableId is not null&&current.MonitorNames.TryGetValue(m.StableId,out var n)||current.MonitorNames.TryGetValue(m.Device,out n))?$"M{m.Number} · {n}":$"M{m.Number}";
+        if(m.StableId is { } id&&current.MonitorNames.TryGetValue(id,out var stable))return $"M{m.Number} · {stable}";
+        return current.MonitorNames.TryGetValue(m.Device,out var name)?$"M{m.Number} · {name}":$"M{m.Number}";
     }
     public bool PreferNamed => Volatile.Read(ref state).PreferNamed;
     public bool CurrentOnly => Volatile.Read(ref state).CurrentOnly;

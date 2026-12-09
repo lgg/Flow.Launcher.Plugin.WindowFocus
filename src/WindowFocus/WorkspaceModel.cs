@@ -65,7 +65,7 @@ internal sealed class WorkspaceState
     {
         if(!condition)throw new InvalidDataException(message);
     }
-    private static bool ValidArea(Area a)=>(long)a.Right-a.Left is >0 and <=100000 && (long)a.Bottom-a.Top is >0 and <=100000 && Math.Abs((long)a.Left)<=1000000&&Math.Abs((long)a.Top)<=1000000;
+    private static bool ValidArea(Area a)=>((long)a.Right-a.Left) is >0 and <=100000 && ((long)a.Bottom-a.Top) is >0 and <=100000 && Math.Abs((long)a.Left)<=1000000&&Math.Abs((long)a.Top)<=1000000;
     private static bool ValidId(string? value)=>!string.IsNullOrWhiteSpace(value)&&value.Length<=1024;
     private static bool Unique<T>(IEnumerable<T> values)=>values.Distinct().Count()==values.Count();
     public void Validate()

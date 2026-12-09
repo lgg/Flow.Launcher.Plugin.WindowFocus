@@ -46,6 +46,9 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     {
         WorkspacePreset? saved=null;
         profiles.EditWorkspace(state=>{
+            if(state.Draft is not { } persisted||persisted.Preset.Id!=draft.Preset.Id||persisted.BaseRevision!=draft.BaseRevision||
+                JsonSerializer.Serialize(persisted.Preset)!=JsonSerializer.Serialize(draft.Preset))
+                throw new InvalidOperationException("The draft changed. Reopen Workspace before saving.");
             var current=state.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id);
             if(current is not null&&current.Revision!=draft.BaseRevision||current is null&&draft.BaseRevision!=0)
                 throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
@@ -185,7 +188,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         new WorkspaceNative(desktops,profiles,data.Displays).Focus(w.Key);
     }
     private static LayoutWindow[] Live(WorkspaceInventory data)=>data.Windows.Select(w=>new LayoutWindow(w.Key,w.Monitor?.LayoutId,w.Bounds,
-        w.CurrentDesktop==true,data.Ignored(w),w.Key.Started<=0,w.Minimized,w.Maximized,w.Topmost)).ToArray();
+        w.CurrentDesktop==true,data.Ignored(w),w.Restricted||w.Key.Started<=0,w.Minimized,w.Maximized,w.Topmost)).ToArray();
     public LayoutPlan Preview(Guid id,long revision)
     {
         var data=Read();
@@ -245,14 +248,14 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var zones=preset.Layouts.SelectMany(m=>m.Zones).Where(z=>z.Stack.Count>1).ToArray();
         var previousId=previous is null?null:state.Profiles.FirstOrDefault(p=>p.Binding==previous.RecordKey)?.Id;
         var zone=zones.FirstOrDefault(z=>z.Id==selectedZone||previousId.HasValue&&z.Stack.Contains(previousId.Value));
-        if(zone is null&&zones.Length==1)zone=zones[0];
+        if(zone is null&&selectedZone is null&&zones.Length==1)zone=zones[0];
         if(zone is null)throw new InvalidOperationException("Select a window in a stack or choose a stack in Workspace.");
         var available=zone.Stack.Where(profileId=>state.Profiles.FirstOrDefault(p=>p.Id==profileId) is {Binding:not null} profile &&
             data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!w.Restricted&&!data.Ignored(w))).ToArray();
         if(available.Length<2)throw new InvalidOperationException("Fewer than two stack members are available.");
         var active=state.SessionStacks.GetValueOrDefault(zone.Id,zone.Active??available[0]);
         int index=Array.IndexOf(available,active);
-        var next=available[(Math.Max(index,0)+direction+available.Length)%available.Length];
+        var next=available[index<0?(direction>0?0:available.Length-1):(index+direction+available.Length)%available.Length];
         var key=Identity.TryParse(state.Profiles.Single(p=>p.Id==next).Binding!,out var value)?value:null;
         if(key is null)throw new InvalidOperationException("Window binding is invalid.");
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);

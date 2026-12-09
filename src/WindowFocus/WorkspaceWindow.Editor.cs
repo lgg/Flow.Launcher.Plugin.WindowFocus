@@ -48,7 +48,7 @@ internal sealed partial class WorkspaceWindow
         var layout=preset.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
         if(layout is null){Add(right,"Add monitor layout",()=>Edit(preset with{Layouts=preset.Layouts.Append(new(display.Id,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1))).ToList()}));return;}
         if(!data.Displays.Any(d=>d.Id==display.Id))Add(right,"Remap disconnected monitor",()=>Remap(layout));
-        Choice(right,"Editing mode",Enum.GetValues<LayoutMode>(),layout.Mode,next=>ReplaceLayout(layout with{Mode=next}));
+        Choice(right,"Editing mode",Enum.GetValues<LayoutMode>(),layout.Mode,next=>{if(next==LayoutMode.Grid&&layout.Zones.Any(a=>layout.Zones.Any(b=>a.Id!=b.Id&&WorkspaceGeometry.Overlaps(a.Rect,b.Rect))))throw new InvalidOperationException("Overlapping zones cannot enter Grid mode. Adjust them first; no placements were removed.");return ReplaceLayout(layout with{Mode=next});});
         Choice(right,"Snap freeform to grid",new[]{false,true},layout.Snap,next=>ReplaceLayout(layout with{Snap=next}));
         Add(right,"Grid rows / columns / proportions",()=>GridEdit(layout));
         Add(right,"Create freeform zone",()=>ReplaceLayout(layout with{Mode=LayoutMode.Freeform,Zones=layout.Zones.Append(new(Guid.NewGuid(),new(.2,.2,.6,.6),new())).ToList()}));
@@ -225,7 +225,7 @@ internal sealed partial class WorkspaceWindow
     {
         var preset=Current??throw new InvalidOperationException("Create a preset first.");
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
-        if(row.Live is { } live&&data.Ignored(live))throw new InvalidOperationException("Ignored windows cannot be assigned.");
+        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
         if(row.Profile is null&&zone.Stack.Count>0&&dropMode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
         Guid profileId;
         if(row.Profile is { } profile)profileId=profile.Id;
@@ -255,7 +255,7 @@ internal sealed partial class WorkspaceWindow
     private async Task BindSelected()
     {
         var profile=Row().Profile??throw new InvalidOperationException("Select the durable profile. Unavailable profiles are shown in Inbox.");
-        var candidates=data.Windows.Where(w=>!data.Ignored(w)&&w.Key.Started>0&&!w.Restricted&&data.Profile(w) is null).ToArray();
+        var candidates=data.Windows.Where(w=>!data.Ignored(w)&&w.Key.Started>0&&!w.Restricted&&data.Profile(w) is null).OrderByDescending(w=>data.Matches().FirstOrDefault(m=>m.ProfileId==profile.Id)?.Candidates.Any(k=>k.SameWindow(w.Key))==true).ToArray();
         var labels=candidates.Select(w=>w.Title+" · "+w.App+" · M"+(w.Monitor?.Number.ToString()??"?")+" · "+w.Key.Handle.ToInt64().ToString("X")).ToArray();
         var index=Pick("Bind "+ProfileLabel(profile),"Select the exact live window. Titles alone are never used for automatic binding.",labels);
         if(index<0||!DialogTheme.Message("Confirm binding","Bind "+ProfileLabel(profile)+" to "+labels[index]+"?",dark,true))return;

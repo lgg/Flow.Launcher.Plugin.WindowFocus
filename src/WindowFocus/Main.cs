@@ -440,7 +440,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     }
     private async Task<bool> UndoWorkspaceAsync()
     {
-        var errors=await worker.RunAsync(workspace.Undo).ConfigureAwait(false);
+        var errors=await worker.RunAsync(()=>workspace.Undo()).ConfigureAwait(false);
         await OnUiAsync(()=>{DialogTheme.Message("Undo last layout",errors.Count==0?"Original verified windows restored.":string.Join("\n",errors),context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
         return true;
     }
@@ -691,8 +691,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var text=await worker.RunAsync(()=>{
             var (windows,ds)=Snapshot(true);
             var displays=Volatile.Read(ref monitors);
+            var ws=profiles.ReadWorkspace();
+            var matching=WorkspaceMatching.Resolve(ws.Profiles,windows.Where(w=>!w.Restricted).Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
             string exclusions=string.Join(", ",registry.LastExclusions.OrderBy(x=>x.Key).Select(x=>$"{x.Key}: {x.Value}"));
-            return $"Excluded: {exclusions}\nRestricted: {windows.Count(w=>w.Restricted)}\nWindows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2 · late: {lateWatcher.HookCount}\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
+            return $"Preset active: {ws.ActivePreset.HasValue} · partial: {ws.Partial}\nProfiles: {ws.Profiles.Count} · exact: {matching.Count(m=>m.Exact is not null)} · candidates: {matching.Count(m=>m.Exact is null&&m.Candidates.Count>0)}\nExcluded: {exclusions}\nRestricted: {windows.Count(w=>w.Restricted)}\nWindows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2 · late: {lateWatcher.HookCount}\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
         await OnUiAsync(()=>{DialogTheme.Message("Window Focus diagnostics",text,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);

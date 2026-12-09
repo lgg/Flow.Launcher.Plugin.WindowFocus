@@ -41,7 +41,8 @@ internal sealed partial class WorkspaceWindow : Window
     private bool leftVisible=true,rightVisible=true,showLive;
     private double zoom=1;
     private Point dragStart;
-    private string inventoryFilter="All";
+    private string inventoryFilter="All",inventorySort="Name";
+    private readonly TextBlock inventoryCount=new();
     private string dropMode="Stack";
     private WorkspacePreset? Current=>draft?.Preset??selected;
 
@@ -76,6 +77,7 @@ internal sealed partial class WorkspaceWindow : Window
             var splitter=new GridSplitter{Width=5,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,ResizeBehavior=GridResizeBehavior.PreviousAndNext};
             Grid.SetColumn(splitter,i);body.Children.Add(splitter);
         }
+        mapScroll.PanningMode=PanningMode.Both;
         mapScroll.Content=canvas;Grid.SetColumn(mapScroll,2);body.Children.Add(mapScroll);
         mapScroll.SizeChanged+=(_,_)=>RenderMap();
         windows.PreviewMouseLeftButtonDown+=(_,e)=>dragStart=e.GetPosition(windows);
@@ -202,8 +204,9 @@ internal sealed partial class WorkspaceWindow : Window
         var pa=new WrapPanel();left.Children.Add(pa);
         Add(pa,"New",NewPreset);Add(pa,"Capture",Capture);Add(pa,"Duplicate",Duplicate);Add(pa,"Rename",RenamePreset);
         Add(pa,"Delete",DeletePreset);Add(pa,"Import",Import);Add(pa,"Export",Export);
-        Label(left,"Inventory",17);left.Children.Add(filter);
+        Label(left,"Inventory",17);left.Children.Add(filter);left.Children.Add(inventoryCount);
         Choice(left,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted","Ignored","Inbox"},inventoryFilter,next=>{inventoryFilter=next;Render();return Task.CompletedTask;});
+        Choice(left,"Sort by",new[]{"Name","Application","Monitor","Status"},inventorySort,next=>{inventorySort=next;RenderInventory();return Task.CompletedTask;});
         left.Children.Add(windows);
         var wa=new WrapPanel();left.Children.Add(wa);
         Add(wa,"Rename",RenameSelected);Add(wa,"Focus",FocusSelected);Add(wa,"Assign to zone",AssignSelected);Add(wa,"Bind / rebind",BindSelected);
@@ -233,7 +236,7 @@ internal sealed partial class WorkspaceWindow : Window
                 "Unnamed"=>!ignored&&!named,"New"=>!ignored&&data.New(w),"Assigned"=>!ignored&&assigned,"Unassigned"=>!ignored&&!assigned,
                 "Restricted"=>!ignored&&(w.Restricted||w.Key.Started<=0),"Unavailable" or "Needs matching"=>false,_=>!ignored};
             if(!show)continue;
-            rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
+            rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
         }
         if(inventoryFilter is "All" or "Unavailable" or "Needs matching" or "Inbox")
             foreach(var p in data.State.Profiles.Where(p=>!data.Windows.Any(w=>w.Key.Marker>0&&w.Key.RecordKey==p.Binding&&!data.Ignored(w))))
@@ -242,7 +245,7 @@ internal sealed partial class WorkspaceWindow : Window
                 if(inventoryFilter=="Needs matching"&&count==0)continue;
                 rows.Add(new(null,p,ProfileLabel(p),(count>0?$"Needs matching · {count} candidate(s)":"Unavailable")+(data.Assigned(p.Id)?" · Assigned":"")));
             }
-        foreach(var row in rows.Where(row=>(row.Label+" "+row.Status).Contains(filter.Text,StringComparison.CurrentCultureIgnoreCase)).OrderBy(row=>row.Label,StringComparer.CurrentCultureIgnoreCase))
+        foreach(var row in rows.Where(row=>(row.Label+" "+row.Status).Contains(filter.Text,StringComparison.CurrentCultureIgnoreCase)).OrderBy(row=>inventorySort switch{"Application"=>row.Live?.App??"","Monitor"=>row.Live?.Monitor?.Number.ToString("D4")??"9999","Status"=>row.Status,_=>row.Label},StringComparer.CurrentCultureIgnoreCase).ThenBy(row=>row.Label,StringComparer.CurrentCultureIgnoreCase))
         {
             var stack=new StackPanel();
             stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold});
@@ -250,6 +253,7 @@ internal sealed partial class WorkspaceWindow : Window
             var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status};windows.Items.Add(item);
             if(old?.Live is { } oldLive&&row.Live?.Key.SameWindow(oldLive.Key)==true||old?.Live is null&&old?.Profile is { } oldProfile&&row.Profile?.Id==oldProfile.Id)windows.SelectedItem=item;
         }
+        inventoryCount.Text=$"{windows.Items.Count} shown · {data.Windows.Count} discovered · {data.Windows.Count(data.Ignored)} ignored";
         AutomationProperties.SetName(windows,$"Window inventory, {windows.Items.Count} results");
     }
     private InventoryRow Row()=>windows.SelectedItem is ListBoxItem {Tag:InventoryRow row}?row:throw new InvalidOperationException("Select a window or profile first.");

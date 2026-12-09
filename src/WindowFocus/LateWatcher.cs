@@ -48,6 +48,7 @@ internal sealed class LateWatcher : IDisposable
     private void OnEvent(nint hook,uint evt,nint window,int obj,int child,uint thread,uint time)
     {
         if(disposed||configuration is null||window==0||obj!=0||child!=0)return;
+        if(Native.GetWindowThreadProcessId(window,out uint pid)==0||pid==(uint)Environment.ProcessId)return;
         Queue();
     }
     private void Queue()

@@ -58,38 +58,66 @@ internal sealed class WindowActions
             ?? throw new InvalidOperationException("The selected monitor is disconnected.");
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=Native.IsZoomed(h);
-            if(minimized||maximized) Show(w,9);
-            maximized|=Native.IsZoomed(h);
-            if(Native.IsZoomed(h)) Show(w,9);
-            Check(w);
-            var bounds=Native.Bounds(h);
-            if(!bounds.Valid) throw new InvalidOperationException("Window bounds are unavailable.");
-            var source=liveMonitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
-            var area=center?Geometry.Center(bounds,target.Work):Geometry.Transfer(bounds,source?.Work??default,target.Work);
-            MoveTo(area);
-            var actual=Native.Bounds(h);
-            if(center && actual.Valid)
+            Exception? failure=null;
+            try
             {
-                var corrected=Geometry.Center(actual,target.Work);
-                if(Math.Abs(actual.Left-corrected.Left)>8 || Math.Abs(actual.Top-corrected.Top)>8) MoveTo(corrected);
-                actual=Native.Bounds(h);
+                if(minimized||maximized) Show(w,9);
+                maximized|=Native.IsZoomed(h);
+                if(Native.IsZoomed(h)) Show(w,9);
+                Check(w);
+                var bounds=Native.Bounds(h);
+                if(!bounds.Valid) throw new InvalidOperationException("Window bounds are unavailable.");
+                var source=liveMonitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
+                var area=center?Geometry.Center(bounds,target.Work):Geometry.Transfer(bounds,source?.Work??default,target.Work);
+                var actual=MoveTo(area);
+                if(!Geometry.PlacementMatches(actual,area) && actual.Valid)
+                {
+                    var corrected=center?Geometry.Center(actual,target.Work):Geometry.Transfer(
+                        new Area(bounds.Left,bounds.Top,bounds.Left+actual.Width,bounds.Top+actual.Height),
+                        source?.Work??default,target.Work);
+                    if(!Geometry.PlacementMatches(actual,corrected)) actual=MoveTo(corrected);
+                    area=corrected;
+                }
+                Check(w);
+                if(!Geometry.PlacementMatches(actual,area) || Geometry.IsLost(actual,new[]{target.Work}) ||
+                    Native.MonitorFromWindow(h,2)!=target.Handle || (center && !Geometry.IsCentered(actual,target.Work,16)))
+                    throw new InvalidOperationException("The application did not accept the requested window placement.");
             }
-            if(!actual.Valid || Geometry.IsLost(actual,new[]{target.Work}) || Native.MonitorFromWindow(h,2)!=target.Handle || (center && !Geometry.IsCentered(actual,target.Work,16)))
-                throw new InvalidOperationException("The application refused to move to the selected monitor.");
-            void MoveTo(Area a)
+            catch(Exception ex)
+            {
+                failure=ex;
+                throw;
+            }
+            finally
+            {
+                if((!center || failure is not null) && WindowIdentity.IsAlive(w.Key))
+                {
+                    try
+                    {
+                        if(maximized && (Native.IsIconic(h)||!Native.IsZoomed(h))) Show(w,3);
+                        if(minimized && !Native.IsIconic(h)) Show(w,6);
+                    }
+                    catch(Exception restoreError) when(failure is not null)
+                    {
+                        throw new AggregateException("Window placement and restoration both failed.",failure,restoreError);
+                    }
+                }
+            }
+
+            Area MoveTo(Area a)
             {
                 Check(w);
                 Native.Require(Native.SetWindowPos(h,0,a.Left,a.Top,a.Width,a.Height,Native.NoActivate|Native.NoZOrder|Native.NoOwnerZOrder|Native.AsyncPosition),"Unable to position window.");
+                var actual=default(Area);
                 for(int attempt=0;attempt<24;attempt++)
                 {
                     Check(w);
-                    var now=Native.Bounds(h);
-                    if(now.Valid && Math.Abs(now.Left-a.Left)<=8 && Math.Abs(now.Top-a.Top)<=8 && Math.Abs(now.Width-a.Width)<=16 && Math.Abs(now.Height-a.Height)<=16) return;
+                    actual=Native.Bounds(h);
+                    if(Geometry.PlacementMatches(actual,a))return actual;
                     Thread.Sleep(25);
                 }
+                return actual;
             }
-            if(!center && maximized) Show(w,3);
-            if(!center && minimized) Show(w,6);
         });
     }
     public void Recover(OpenWindow w,Monitor target) => Position(w,target,true);

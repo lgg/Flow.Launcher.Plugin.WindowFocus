@@ -186,7 +186,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             foreach(var w in windows)
             {
                 token.ThrowIfCancellationRequested();
-                if(profiles.CurrentOnly && w.CurrentDesktop==false && !includeLost) continue;
+                if(profiles.CurrentOnly && w.CurrentDesktop!=true && !includeLost) continue;
                 var profile=profiles.Get(w.Key);
                 var d=ds.FirstOrDefault(x=>x.Id==w.DesktopId);
                 var item=new SearchItem(profile.Alias,w.Title,w.App,profile.Group,profiles.MonitorName(w.Monitor),d?.Name??"",
@@ -322,7 +322,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var text=await worker.RunAsync(()=>{
             var (windows,ds)=Snapshot(true);
             var displays=Volatile.Read(ref monitors);
-            return $"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\n\n"+
+            return $"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/3\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
         await OnUiAsync(()=>{MessageBox.Show(text,"Window Focus diagnostics",MessageBoxButton.OK,MessageBoxImage.Information);}).ConfigureAwait(false);

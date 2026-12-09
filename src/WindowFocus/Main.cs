@@ -133,7 +133,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         var p=profiles.Get(w.Key);
         var d=ds.FirstOrDefault(x=>x.Id==w.DesktopId);
         string location=d is null?(w.CurrentDesktop==true?"Current desktop":"Desktop ?"):$"D{d.Number} · {d.Name}";
-        string status=string.Join(" · ",new[]{w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
+        string status=string.Join(" · ",new[]{w.Key.Marker==0?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
         string subtitle=string.Join(" · ",new[]{p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null}.OfType<string>());
         return new(){Title=p.Alias.Length>0?p.Alias:w.Title,SubTitle=subtitle,IcoPath=w.Path is not null && File.Exists(w.Path)?w.Path:Icon,
             Score=score,ContextData=w,Action=_=>Perform(()=>actions.Focus(w))};
@@ -142,6 +142,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     public List<Result> LoadContextMenus(Result selectedResult)
     {
         if(selectedResult.ContextData is not OpenWindow w) return new();
+        if(w.Key.Marker==0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
         {

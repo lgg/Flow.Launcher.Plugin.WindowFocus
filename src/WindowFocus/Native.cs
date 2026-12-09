@@ -8,7 +8,7 @@ namespace WindowFocus;
 internal static class Native
 {
     internal const string Marker = "lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2";
-    internal const uint NoActivate = 0x0010, NoZOrder = 0x0004, NoOwnerZOrder = 0x0200;
+    internal const uint NoActivate = 0x0010, NoZOrder = 0x0004, NoOwnerZOrder = 0x0200, AsyncPosition = 0x4000;
     internal delegate bool EnumWindow(nint hwnd, nint state);
     internal delegate bool EnumMonitor(nint monitor,nint dc,nint rect,nint state);
     internal delegate void WinEvent(nint hook,uint evt,nint hwnd,int obj,int child,uint thread,uint time);
@@ -44,7 +44,18 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool ShowWindowAsync(nint hwnd,int command);
-    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool FlashWindow(nint hwnd,bool invert);
+    [StructLayout(LayoutKind.Sequential)] private struct FlashInfo
+    {
+        public uint Size;
+        public nint Window;
+        public uint Flags,Count,Timeout;
+    }
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool FlashWindowEx(ref FlashInfo info);
+    internal static void Highlight(nint hwnd)
+    {
+        var info=new FlashInfo{Size=(uint)Marshal.SizeOf<FlashInfo>(),Window=hwnd,Flags=2,Count=3};
+        FlashWindowEx(ref info);
+    }
     [DllImport("user32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowRect(nint hwnd,out Rect rect);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowPlacement(nint hwnd,ref Placement placement);

@@ -41,14 +41,14 @@ internal sealed class WindowRegistry
         catch(Win32Exception) { started=0; }
         lock(identityGate)
         {
-        long token=Native.GetProp(h,Native.Marker).ToInt64();
-        if(token==0 && mark && started!=0)
-        {
-            long candidate=BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8)) & long.MaxValue;
-            if(candidate==0) candidate=1;
-            if(Native.SetProp(h,Native.Marker,new nint(candidate))) token=Native.GetProp(h,Native.Marker).ToInt64();
-        }
-        return new(h,pid,thread,started,token);
+            long token=Native.GetProp(h,Native.Marker).ToInt64();
+            if(token==0 && mark && started!=0)
+            {
+                long candidate=BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8)) & long.MaxValue;
+                if(candidate==0) candidate=1;
+                if(Native.SetProp(h,Native.Marker,new nint(candidate))) token=Native.GetProp(h,Native.Marker).ToInt64();
+            }
+            return new(h,pid,thread,started,token);
         }
     }
     public static Identity? TryIdentity(nint h)
@@ -96,6 +96,9 @@ internal sealed class WindowRegistry
                     info=(p.ProcessName,path); processCache[pid]=info;
                 }
                 var key=Key(h,true);
+                if(key.Pid!=pid)return true;
+                title=Native.Title(h);
+                if(string.IsNullOrWhiteSpace(title))return true;
                 var rect=Native.Bounds(h);
                 bool min=Native.IsIconic(h),max=Native.IsZoomed(h);
                 var mon=monitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));

@@ -20,8 +20,7 @@ internal sealed class WindowActions
         Check(w);
         if(Native.IsIconic(h))
         {
-            Native.ShowWindowAsync(h,9);
-            for(int i=0;i<20 && Native.IsIconic(h);i++) Thread.Sleep(15);
+            Show(w,9);
         }
         Check(w);
         Native.SetForegroundWindow(h);
@@ -32,7 +31,7 @@ internal sealed class WindowActions
             Thread.Sleep(15);
         }
         Check(w);
-        Native.FlashWindow(h,true);
+        Native.Highlight(h);
         throw new InvalidOperationException("Windows refused foreground activation. The taskbar button was highlighted.");
     }
     public void Show(OpenWindow w,int command)
@@ -77,14 +76,22 @@ internal sealed class WindowActions
                 if(Math.Abs(actual.Left-corrected.Left)>8 || Math.Abs(actual.Top-corrected.Top)>8) MoveTo(corrected);
                 actual=Native.Bounds(h);
             }
-            if(!actual.Valid || Geometry.IsLost(actual,new[]{target.Bounds}) || Native.MonitorFromWindow(h,2)!=target.Handle)
+            if(!actual.Valid || Geometry.IsLost(actual,new[]{target.Bounds}) || Native.MonitorFromWindow(h,2)!=target.Handle || (center && !Geometry.IsCentered(actual,target.Work,16)))
                 throw new InvalidOperationException("The application refused to move to the selected monitor.");
             void MoveTo(Area a)
             {
                 Check(w);
-                Native.Require(Native.SetWindowPos(h,0,a.Left,a.Top,a.Width,a.Height,Native.NoActivate|Native.NoZOrder|Native.NoOwnerZOrder),"Unable to position window.");
+                Native.Require(Native.SetWindowPos(h,0,a.Left,a.Top,a.Width,a.Height,Native.NoActivate|Native.NoZOrder|Native.NoOwnerZOrder|Native.AsyncPosition),"Unable to position window.");
+                for(int attempt=0;attempt<24;attempt++)
+                {
+                    Check(w);
+                    var now=Native.Bounds(h);
+                    if(now.Valid && Math.Abs(now.Left-a.Left)<=8 && Math.Abs(now.Top-a.Top)<=8) return;
+                    Thread.Sleep(25);
+                }
             }
             if(!center && maximized) Show(w,3);
+            if(!center && minimized) Show(w,6);
         });
     }
     public void Recover(OpenWindow w,Monitor target) => Position(w,target,true);
@@ -99,8 +106,14 @@ internal sealed class WindowActions
     {
         var h=Check(w);
         bool top=(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0;
-        Native.Require(Native.SetWindowPos(h,new nint(top?-2:-1),0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|3),"Unable to change always-on-top.");
-        if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==top) throw new InvalidOperationException("Windows did not change always-on-top.");
+        Native.Require(Native.SetWindowPos(h,new nint(top?-2:-1),0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to change always-on-top.");
+        for(int i=0;i<20;i++)
+        {
+            Check(w);
+            if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=top)return;
+            Thread.Sleep(25);
+        }
+        throw new InvalidOperationException("Windows did not change always-on-top.");
     }
     public void Close(OpenWindow w) => Native.Require(Native.PostMessage(Check(w),0x0010,0,0),"Unable to request window close.");
     public static bool CanLaunch(OpenWindow w) => w.Path is not null && File.Exists(w.Path) &&

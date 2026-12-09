@@ -28,6 +28,14 @@ internal static class Geometry
         return new(x,y,x+w,y+h);
     }
 
+    public static bool IsCentered(Area window,Area work,int tolerance)
+    {
+        if(!window.Valid || !work.Valid)return false;
+        var desired=Center(window,work);
+        return Math.Abs(window.Left-desired.Left)<=tolerance && Math.Abs(window.Top-desired.Top)<=tolerance
+            && window.Width<=work.Width+tolerance && window.Height<=work.Height+tolerance;
+    }
+
     public static Area Transfer(Area window, Area from, Area to)
     {
         if (!from.Valid || !to.Valid) return Center(window,to);

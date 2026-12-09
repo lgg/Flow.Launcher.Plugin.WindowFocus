@@ -32,6 +32,7 @@ internal sealed class Profiles
         var value=JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(source)) ?? throw new InvalidDataException("Settings are empty.");
         if(value.Profiles is null || value.MonitorNames is null || value.Profiles.Values.Any(p=>p is null || p.Alias is null || p.Group is null) || value.MonitorNames.Values.Any(n=>n is null))
             throw new InvalidDataException("Invalid settings structure.");
+        value.MonitorNames=new(value.MonitorNames,StringComparer.OrdinalIgnoreCase);
         return value;
     }
     private static string Key(Identity k) => $"{k.Handle.ToInt64():X}:{k.Pid}:{k.Thread}:{k.Started}:{k.Marker:X}";

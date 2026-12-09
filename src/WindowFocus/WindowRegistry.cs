@@ -12,11 +12,17 @@ internal sealed class WindowRegistry
     public static IReadOnlyList<Monitor> Monitors()
     {
         var raw=new List<(nint H,Native.MonitorInfo I)>();
-        Native.InPhysicalPixels(()=>Native.Require(Native.EnumDisplayMonitors(0,0,(h,_,_,_)=>{
-            var mi=new Native.MonitorInfo{Size=Marshal.SizeOf<Native.MonitorInfo>(),Device=""};
-            if(Native.GetMonitorInfo(h,ref mi)) raw.Add((h,mi));
-            return true;
-        },0),"Unable to enumerate monitors."));
+        Native.InPhysicalPixels(()=>{
+            var handles=new List<nint>();
+            Native.Require(Native.EnumDisplayMonitors(0,0,(h,_,_,_)=>{handles.Add(h);return true;},0),"Unable to enumerate monitors.");
+            foreach(var h in handles)
+            {
+                var mi=new Native.MonitorInfo{Size=Marshal.SizeOf<Native.MonitorInfo>(),Device=""};
+                if(!Native.GetMonitorInfo(h,ref mi))throw new InvalidOperationException("The monitor topology changed. Search again.");
+                if(!mi.Bounds.Area.Valid || !mi.Work.Area.Valid)throw new InvalidOperationException("Windows returned an invalid monitor work area.");
+                raw.Add((h,mi));
+            }
+        });
         return raw.OrderByDescending(x=>(x.I.Flags&1)!=0).ThenBy(x=>x.I.Bounds.Left).ThenBy(x=>x.I.Bounds.Top)
             .Select((x,i)=>new Monitor(x.H,x.I.Device,i+1,x.I.Bounds.Area,x.I.Work.Area,(x.I.Flags&1)!=0)).ToArray();
     }
@@ -27,19 +33,22 @@ internal sealed class WindowRegistry
         var list=Monitors();
         return list.FirstOrDefault(m=>m.Handle==target) ?? list.FirstOrDefault(m=>m.Primary) ?? throw new InvalidOperationException("No monitor is available.");
     }
-    public IReadOnlyList<OpenWindow> Scan()
+    public IReadOnlyList<OpenWindow> Scan(IReadOnlyList<Monitor> monitors,CancellationToken token)
     {
-        var monitors=Monitors();
         var result=new List<OpenWindow>();
         var processCache=new Dictionary<uint,(string Name,string? Path)>();
+        using var lookup=desktops.CreateLookup();
         Native.InPhysicalPixels(()=>{
             var handles = new List<nint>();
             Native.Require(Native.EnumWindows((h,_)=>{handles.Add(h);return true;},0),"Unable to enumerate windows.");
             foreach(var h in handles)
             {
+                token.ThrowIfCancellationRequested();
                 try
                 {
                     if(!Native.IsWindowVisible(h)) continue;
+                    Native.GetWindowThreadProcessId(h,out uint pid);
+                    if(pid==Environment.ProcessId || pid==0) continue;
                     var cls=Native.Class(h);
                     if(cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") continue;
                     var ex=Native.GetWindowLongPtr(h,-20).ToInt64();
@@ -48,9 +57,7 @@ internal sealed class WindowRegistry
                     if((ex&0x08000000)!=0) continue;
                     var title=Native.Title(h);
                     if(string.IsNullOrWhiteSpace(title)) continue;
-                    Native.GetWindowThreadProcessId(h,out uint pid);
-                    if(pid==Environment.ProcessId || pid==0) continue;
-                    var desktop=desktops.Identify(h);
+                    var desktop=lookup.Identify(h);
                     if(Native.DwmGetWindowAttribute(h,14,out int cloaked,sizeof(int))==0 && cloaked!=0
                         && (desktop.Current!=false || (cloaked&2)==0 || (cloaked&1)!=0)) continue;
                     if(!processCache.TryGetValue(pid,out var info))

@@ -29,6 +29,8 @@ internal sealed class RecentWindows : IDisposable
         if (window == 0 || obj != 0 || child != 0) return;
         try
         {
+            Native.GetWindowThreadProcessId(window,out uint pid);
+            if(pid==Environment.ProcessId)return;
             if (evt == 3) Record(window);
             invalidate();
         }
@@ -64,9 +66,9 @@ internal sealed class RecentWindows : IDisposable
         {
             var byIdentity = windows.ToDictionary(w => w.Key);
             var active = Native.GetForegroundWindow();
-            var latest = history.First?.Value;
-            var skip = windows.FirstOrDefault(w => w.Key.Handle == active)?.Key ?? latest;
-            return history.Where(k => k != skip && byIdentity.ContainsKey(k)).Select(k => byIdentity[k]).FirstOrDefault();
+            var live=history.Where(byIdentity.ContainsKey).ToArray();
+            var current=windows.FirstOrDefault(w=>w.Key.Handle==active)?.Key;
+            return (current is null?live.Skip(1):live.Where(k=>k!=current)).Select(k=>byIdentity[k]).FirstOrDefault();
         }
     }
 

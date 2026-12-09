@@ -36,10 +36,10 @@ internal static class WindowIdentity
         catch(InvalidOperationException) { return null; }
         catch(Win32Exception) { return null; }
     }
+    public static bool MatchesHandle(Identity key) => Native.IsWindow(key.Handle) && Native.GetWindowThreadProcessId(key.Handle,out uint pid)==key.Thread && pid==key.Pid && Native.GetProp(key.Handle,Native.Marker).ToInt64()==key.Marker;
     public static bool IsAlive(Identity key)
     {
-        if(!Native.IsWindow(key.Handle)) return false;
-        if(Native.GetWindowThreadProcessId(key.Handle,out uint pid)!=key.Thread || pid!=key.Pid || Native.GetProp(key.Handle,Native.Marker).ToInt64()!=key.Marker) return false;
+        if(!MatchesHandle(key)) return false;
         try { return Key(key.Handle,false)==key; }
         catch(ArgumentException) { return false; }
         catch(InvalidOperationException) { return false; }

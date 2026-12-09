@@ -29,12 +29,12 @@ jobs:
           dotnet-version: '9.0.x'
       - name: Run core regression tests
         shell: pwsh
-        run: dotnet run --project tests/WindowFocus.Tests/WindowFocus.Tests.csproj -c Release
+        run: dotnet run --project tests/WindowFocus.Tests/WindowFocus.Tests.csproj -c Release -p:TreatWarningsAsErrors=true
       - name: Publish plugin
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet publish src/WindowFocus/WindowFocus.csproj -c Release --self-contained false -o artifacts/WindowFocus
+          dotnet publish src/WindowFocus/WindowFocus.csproj -c Release -p:TreatWarningsAsErrors=true --self-contained false -o artifacts/WindowFocus
           if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
           Copy-Item THIRD-PARTY-NOTICES.md artifacts/WindowFocus/
           Copy-Item -Recurse licenses artifacts/WindowFocus/

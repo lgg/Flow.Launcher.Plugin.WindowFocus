@@ -18,6 +18,9 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Export/import | Monitor aliases and options round-trip without exporting window identities |
 | Bulk recovery confirmation | A window moved back on-screen while confirmation is open is not moved again |
 | Slow or unresponsive application | During a move or focus attempt Flow Launcher remains responsive; errors are reported without terminating the plugin |
+| Open a rename or preview dialog | Native discovery remains available; closing or canceling the dialog does not leave the worker blocked |
+| Cancel bulk recovery | No window is moved and the launcher stays open |
+| Import monitor names | Open settings refreshes monitor labels immediately |
 | Rapid query changes | Obsolete scans are canceled and the latest query returns correct results |
 | Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
 | Malformed settings | Original is preserved on next successful write, and error is displayed |

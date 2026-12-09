@@ -2,7 +2,7 @@ namespace WindowFocus;
 
 internal sealed class RecentWindows : IDisposable
 {
-    private readonly LinkedList<(nint Handle,uint Pid,uint Thread)> history=new();
+    private readonly FocusHistory history=new();
     private readonly Native.WinEvent callback;
     private nint foregroundHook,destroyHook;
 
@@ -17,15 +17,7 @@ internal sealed class RecentWindows : IDisposable
     private void OnEvent(nint hook,uint evt,nint window,int obj,int child,uint thread,uint time)
     {
         if(window==0 || obj!=0 || child!=0)return;
-        if(evt==0x8001)
-        {
-            for(var node=history.First;node is not null;)
-            {
-                var next=node.Next;
-                if(node.Value.Handle==window)history.Remove(node);
-                node=next;
-            }
-        }
+        if(evt==0x8001)history.Remove(window);
         else if(evt==3)Record(window);
     }
 
@@ -34,27 +26,47 @@ internal sealed class RecentWindows : IDisposable
         if(h==0)return;
         uint thread=Native.GetWindowThreadProcessId(h,out uint pid);
         if(thread==0 || pid==0 || pid==Environment.ProcessId)return;
-        var item=(h,pid,thread);
-        history.Remove(item);
-        history.AddFirst(item);
-        while(history.Count>64)history.RemoveLast();
+        history.Record(new(h,pid,thread),Native.MonitorFromWindow(h,0));
+    }
+
+    public nint RenameMonitor()
+    {
+        var foreground=Native.GetForegroundWindow();
+        var monitor=Native.MonitorFromWindow(foreground,0);
+        if(foreground!=0)
+        {
+            uint thread=Native.GetWindowThreadProcessId(foreground,out uint pid);
+            if(thread!=0 && pid!=0 && pid!=Environment.ProcessId)
+                history.Record(new(foreground,pid,thread),monitor);
+        }
+        if(monitor==0 && Native.GetCursorPos(out var cursor))
+            monitor=Native.MonitorFromPoint(cursor,2);
+        return monitor;
+    }
+
+    public OpenWindow? PreferredRename(IEnumerable<OpenWindow> candidates,nint monitor)
+    {
+        if(monitor==0)return null;
+        var eligible=candidates.Where(w=>w.Monitor?.Handle==monitor && !w.Minimized && !w.Lost &&
+            w.CurrentDesktop!=false && w.Key.Started>0).GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
+        foreach(var key in history.ForMonitor(monitor))
+        {
+            if(!eligible.TryGetValue(key,out var w))continue;
+            if(WindowIdentity.MatchesHandle(w.Key) && Native.IsWindowVisible(w.Key.Handle) &&
+                !Native.IsIconic(w.Key.Handle) && Native.MonitorFromWindow(w.Key.Handle,0)==monitor)
+                return w;
+        }
+        return null;
     }
 
     public int HookCount => (foregroundHook!=0?1:0)+(destroyHook!=0?1:0);
-    public bool IsRecent(Identity k)
-    {
-        var expected=(k.Handle,k.Pid,k.Thread);
-        int remaining=5;
-        for(var node=history.First;node is not null && remaining-->0;node=node.Next)
-            if(node.Value==expected)return true;
-        return false;
-    }
+    public bool IsRecent(Identity k) => history.IsRecent(FocusKey.From(k));
 
     public OpenWindow? Previous(IReadOnlyList<OpenWindow> windows)
     {
         var active=Native.GetForegroundWindow();
-        var byIdentity=windows.GroupBy(w=>(w.Key.Handle,w.Key.Pid,w.Key.Thread)).ToDictionary(g=>g.Key,g=>g.First());
-        var live=history.Where(byIdentity.ContainsKey).Select(k=>byIdentity[k]).ToArray();
+        var byIdentity=windows.GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
+        var live=history.MostRecent().Where(byIdentity.ContainsKey).Select(k=>byIdentity[k]).ToArray();
         return windows.Any(w=>w.Key.Handle==active)?live.FirstOrDefault(w=>w.Key.Handle!=active):live.Skip(1).FirstOrDefault();
     }
 

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace WindowFocus;
 
@@ -25,7 +26,11 @@ internal static class Editor
         save.Click+=(_,_)=>dialog.DialogResult=true;
         buttons.Children.Add(cancel);buttons.Children.Add(save);panel.Children.Add(buttons);
         dialog.Content=panel;
-        dialog.Loaded+=(_,_)=>{boxes[0].Focus();boxes[0].SelectAll();};
+        dialog.ContentRendered+=(_,_)=>{
+            if(boxes.Count==0)return;
+            Keyboard.Focus(boxes[0]);
+            boxes[0].SelectAll();
+        };
         return dialog.ShowDialog()==true?boxes.Select(b=>b.Text).ToArray():null;
     }
 }

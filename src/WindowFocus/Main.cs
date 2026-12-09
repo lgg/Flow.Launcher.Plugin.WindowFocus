@@ -173,6 +173,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             string q=(query.Search??"").Trim();
             bool rename=Search.TryRenameQuery(q,out var renameFilter);
             if(rename)q=renameFilter;
+            nint renameMonitor=rename?recent.RenameMonitor():0;
             var (windows,ds)=Snapshot(query.IsReQuery,token);
             if(!rename && q.Equals("last",StringComparison.OrdinalIgnoreCase))
             {
@@ -208,14 +209,29 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 int? score=Search.Score(item,terms,profiles.PreferNamed);
                 if(score.HasValue) list.Add(WindowResult(w,d,score.Value,rename));
             }
+            if(rename)
+            {
+                token.ThrowIfCancellationRequested();
+                var preferred=recent.PreferredRename(list.Select(r=>r.ContextData).OfType<OpenWindow>(),renameMonitor);
+                foreach(var result in list)
+                {
+                    result.AddSelectedCount=false;
+                    if(preferred is not null && ReferenceEquals(result.ContextData,preferred))
+                    {
+                        result.Score=Result.MaxScore;
+                        result.SubTitle="Last active on this monitor · "+result.SubTitle;
+                        result.SubTitleToolTip=result.SubTitle;
+                    }
+                }
+            }
             if(!rename && q.Length==0)
             {
                 string keyword=string.IsNullOrWhiteSpace(query.ActionKeyword)?"wf":query.ActionKeyword;
-                list.Add(new Result{Title="Name or rename a window",SubTitle="Select a window to set its private name · wf rename",IcoPath=Icon,Score=1000,Action=_=>{context.API.ChangeQuery(keyword+" rename ",true);return false;}});
+                list.Add(new Result{Title="Name or rename a window",SubTitle="Last active window on this monitor first · wf rename",IcoPath=Icon,Score=1000,Action=_=>{context.API.ChangeQuery(keyword+" rename ",true);return false;}});
             }
             foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
                 foreach(var result in duplicate)
-                    if(result.ContextData is OpenWindow window) result.SubTitle+=$" · HWND {window.Key.Handle.ToInt64():X}";
+                    if(result.ContextData is OpenWindow window){result.SubTitle+=$" · HWND {window.Key.Handle.ToInt64():X}";result.SubTitleToolTip=result.SubTitle;}
             return list.OrderByDescending(r=>r.Score).ThenBy(r=>r.Title,StringComparer.CurrentCultureIgnoreCase).ThenBy(r=>r.RecordKey,StringComparer.Ordinal).ToList();
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }

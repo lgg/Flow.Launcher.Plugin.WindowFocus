@@ -101,13 +101,24 @@ public static class Program
                     typeof(Query).GetProperty(nameof(Query.Search))!.SetValue(q,query);
                     return plugin.QueryAsync(q,CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
                 }
+                var recent=entry.GetField("recent",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
+                var worker=entry.GetField("worker",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
+                var record=recent.GetType().GetMethod("Record",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                var workerRun=worker.GetType().GetMethod("RunAsync",new[]{typeof(Action),typeof(CancellationToken)})!;
+                var replay=(Task)workerRun.Invoke(worker,new object[]{(Action)(()=>record.Invoke(recent,new object[]{hwnd})),CancellationToken.None})!;
+                replay.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
                 var all=RunQuery("");
                 Assert(all.Any(r=>r.Title=="Name or rename a window"),"Bare wf exposes a direct naming command");
                 var normal=RunQuery(FixtureTitle).Single(r=>r.Title==FixtureTitle);
                 Assert(normal.SubTitle.Contains("Right-click / Ctrl+O: rename"),"Normal search explains the rename shortcut");
                 var menu=((IContextMenu)plugin).LoadContextMenus(normal);
                 Assert(menu.First().Title=="Name / rename window","Rename is the first context action even on an unmarked window");
-                var rename=RunQuery("rename "+FixtureTitle).Single(r=>r.Title=="Rename: "+FixtureTitle);
+                var renameResults=RunQuery("rename "+FixtureTitle);
+                var rename=renameResults.Single(r=>r.Title=="Rename: "+FixtureTitle);
+                Assert(rename.Score==Result.MaxScore && rename.SubTitle.StartsWith("Last active on this monitor"),"Recorded focused window receives the highest rename priority");
+                Assert(!rename.AddSelectedCount,"Rename results do not accumulate Flow selection-count boosts");
+                var excluded=RunQuery("rename "+FixtureTitle+" no_such_window_8D6F");
+                Assert(!excluded.Any(r=>r.Title=="Rename: "+FixtureTitle),"Focus priority never bypasses search filters");
                 Assert(rename.SubTitle.Contains("Enter to rename") && rename.AsyncAction is not null,"Direct rename results invoke the naming workflow");
                 Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Search and context menus leave foreign windows unmodified");
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Real plugin search does not load the private desktop library");
@@ -145,6 +156,33 @@ public static class Program
                 Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Saved alias is searchable immediately");
                 Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Only explicit naming writes a durable marker");
                 Assert(File.Exists(Path.Combine(testDir,"settings.json")),"Actual naming persists isolated settings");
+                var repeated=RunQuery("rename Package Test Alias").Single(r=>r.Title=="Rename: Package Test Alias");
+                var cancelAction=repeated.AsyncAction!(new ActionContext()).AsTask();
+                var secondFrame=new DispatcherFrame();
+                var secondWatch=Stopwatch.StartNew();
+                var secondTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+                bool selected=false;
+                secondTimer.Tick+=(_,_)=>{
+                    if(secondWatch.Elapsed>TimeSpan.FromSeconds(15))
+                    {
+                        foreach(var w in app.Windows.OfType<Window>().ToArray())w.Close();
+                        secondFrame.Continue=false;
+                        return;
+                    }
+                    var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Name this window");
+                    var input=dialog is null?null:Descendants(dialog).OfType<TextBox>().FirstOrDefault();
+                    if(input is not null && input.Text=="Package Test Alias" && input.SelectionLength==input.Text.Length)
+                    {
+                        selected=true;
+                        dialog!.DialogResult=false;
+                    }
+                    if(cancelAction.IsCompleted)secondFrame.Continue=false;
+                };
+                secondTimer.Start();
+                Dispatcher.PushFrame(secondFrame);
+                secondTimer.Stop();
+                Assert(selected && cancelAction.IsCompleted,"Existing alias is prefilled and selected for quick replacement");
+                Assert(!cancelAction.GetAwaiter().GetResult() && RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Canceling rename leaves the saved name unchanged");
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");
             }
             finally{((IDisposable)plugin).Dispose();}

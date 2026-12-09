@@ -17,6 +17,7 @@ A [Flow Launcher](https://www.flowlauncher.com/) plugin for multi-monitor worksp
 ## Features
 
 - Search windows by title, app, custom name, group, monitor or virtual desktop
+- Rename windows directly in Flow Launcher, with resumable drafts, or use a themed dialog
 - Assign private names and favorites to individual windows without changing their titles
 - Focus windows, restore minimized windows and recover off-screen windows
 - Search across desktops; optional advanced actions switch or move between desktops
@@ -52,7 +53,9 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 | `wf new chrome` | Open a supported new application window |
 | `wf diagnostics` | Display local diagnostics |
 
-Press **Enter** to focus a search result. To rename a window, right-click its result (default keyboard shortcut **Ctrl+O**) and select **Name / rename window**, or use `wf rename` and press Enter on the desired window. Click a window, open Flow Launcher on that monitor, type `wf rename` and press Enter to name the suggested last active window. The name field is focused and selected. Other windows remain searchable. Monitor 1 is the primary display.
+Press **Enter** to focus a search result. To rename a window, right-click its result (default keyboard shortcut **Ctrl+O**) and select **Name / rename window**, or use `wf rename` and press Enter on the desired window. Click a window, open Flow Launcher on that monitor, type `wf rename` and press Enter to name the suggested last active window. Type the name in Flow's query box after `wf edit name`, then choose **Save name** (Enter). Choose **Edit group** to change the optional group, or **Cancel rename** to discard changes. An empty name resets the alias. If Flow closes, reopen `wf rename` and choose **Resume rename**. Drafts are kept in memory until saved or canceled, not across a launcher restart.
+
+The separate light/dark editor remains available in plugin settings under **Use separate rename dialog instead of inline Flow search**. Monitor 1 is the primary display.
 
 - **Focus** — focus the window without rearranging your workspace
 - **Bring here** — center it on the cursor monitor; cross-desktop moves require advanced actions

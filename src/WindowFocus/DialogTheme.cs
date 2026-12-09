@@ -30,17 +30,13 @@ internal static class DialogTheme
 
     public static void Apply(Window window,bool dark)
     {
-        if(SystemParameters.HighContrast)
-        {
-            window.Background=SystemColors.WindowBrush;
-            window.Foreground=SystemColors.WindowTextBrush;
-            return;
-        }
-        var background=Brush(dark?"#202020":"#FFFFFF");
-        var foreground=Brush(dark?"#F2F2F2":"#171717");
-        var field=Brush(dark?"#303030":"#F5F5F5");
-        var border=Brush(dark?"#656565":"#B4B4B4");
-        var hover=Brush(dark?"#414141":"#E5E5E5");
+        bool highContrast=SystemParameters.HighContrast;
+        var background=highContrast?SystemColors.WindowBrush:Brush(dark?"#202020":"#FFFFFF");
+        var foreground=highContrast?SystemColors.WindowTextBrush:Brush(dark?"#F2F2F2":"#171717");
+        var field=highContrast?SystemColors.ControlBrush:Brush(dark?"#303030":"#F5F5F5");
+        var border=highContrast?SystemColors.WindowTextBrush:Brush(dark?"#656565":"#B4B4B4");
+        var hover=highContrast?SystemColors.ControlBrush:Brush(dark?"#414141":"#E5E5E5");
+        var accent=highContrast?SystemColors.HighlightBrush:Brush(dark?"#83BDFF":"#1565C0");
         window.Background=background;
         window.Foreground=foreground;
         window.Resources[SystemColors.WindowBrushKey]=background;
@@ -55,6 +51,8 @@ internal static class DialogTheme
         input.Setters.Add(new Setter(Control.ForegroundProperty,foreground));
         input.Setters.Add(new Setter(Control.BorderBrushProperty,border));
         input.Setters.Add(new Setter(TextBox.CaretBrushProperty,foreground));
+        input.Setters.Add(new Setter(TextBox.SelectionBrushProperty,accent));
+        input.Setters.Add(new Setter(TextBox.SelectionOpacityProperty,0.5));
         input.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(1)));
         var inputTemplate=new ControlTemplate(typeof(TextBox));
         var inputBorder=new FrameworkElementFactory(typeof(Border));
@@ -70,7 +68,7 @@ internal static class DialogTheme
         inputTemplate.VisualTree=inputBorder;
         input.Setters.Add(new Setter(Control.TemplateProperty,inputTemplate));
         var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};
-        focus.Setters.Add(new Setter(Control.BorderBrushProperty,Brush(dark?"#83BDFF":"#1565C0")));
+        focus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));
         input.Triggers.Add(focus);
         window.Resources[typeof(TextBox)]=input;
         var button=new Style(typeof(Button));
@@ -99,10 +97,11 @@ internal static class DialogTheme
             button.Triggers.Add(trigger);
         }
         var buttonFocus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};
-        buttonFocus.Setters.Add(new Setter(Control.BorderBrushProperty,Brush(dark?"#83BDFF":"#1565C0")));
+        buttonFocus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));
         button.Triggers.Add(buttonFocus);
         window.Resources[typeof(Button)]=button;
         window.SourceInitialized+=(_,_)=>{
+            if(highContrast)return;
             int value=dark?1:0;
             var hwnd=new WindowInteropHelper(window).Handle;
             if(DwmSetWindowAttribute(hwnd,20,ref value,sizeof(int))!=0)

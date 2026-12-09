@@ -18,5 +18,6 @@
     <Compile Include="../../src/WindowFocus/StaWorker.cs" Link="StaWorker.cs" />
     <Compile Include="../../src/WindowFocus/ScanPolicy.cs" Link="ScanPolicy.cs" />
     <Compile Include="../../src/WindowFocus/FocusHistory.cs" Link="FocusHistory.cs" />
+    <Compile Include="../../src/WindowFocus/RenameSession.cs" Link="RenameSession.cs" />
   </ItemGroup>
 </Project>

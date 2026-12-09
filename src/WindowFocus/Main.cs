@@ -21,6 +21,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private CapturedInput? capturedInput;
     private Window? inputHost;
     private bool inputAttached;
+    private string inputKeyword="wf";
 
     private void CaptureRenameInput(object sender,TextChangedEventArgs e)
     {
@@ -29,7 +30,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         if(draft is null)return;
         string text=box.Text.TrimStart();
         int separator=text.IndexOf(' ');
-        if(separator<0)return;
+        if(separator<0 || !text[..separator].Equals(inputKeyword,StringComparison.OrdinalIgnoreCase))return;
         if(RenameSession.TryRead(text[(separator+1)..].TrimStart(),out bool group,out string value) && group==draft.EditingGroup)
             Volatile.Write(ref capturedInput,new(draft.SessionId,group,value));
     }
@@ -292,9 +293,11 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                     var resume=WorkflowCommand("Resume rename: "+pending.Title,"Unsaved draft · "+pending.Alias,()=>ResumeRenameAsync(keyword),Result.MaxScore);
                     resume.AddSelectedCount=false;
                     list.Add(resume);
-                    list.Add(WorkflowCommand("Discard rename draft","Cancel before choosing another window",()=>CancelRenameAsync(pending.Revision,keyword),Result.MaxScore-2));
+                    var discard=WorkflowCommand("Discard rename draft","Cancel before choosing another window",()=>CancelRenameAsync(pending.Revision,keyword),Result.MaxScore-2);
+                    discard.AddSelectedCount=false;
+                    list.Add(discard);
                 }
-                else renameSession.Cancel(pending.Revision);
+                else {renameSession.Cancel(pending.Revision);PostUi(DetachRenameInput);}
             }
             foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
                 foreach(var result in duplicate)
@@ -382,6 +385,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private async Task ShowRenameQueryAsync(RenameDraft draft,string keyword)
     {
         await OnUiAsync(()=>{
+            inputKeyword=keyword;
             AttachRenameInput();
             Volatile.Write(ref capturedInput,null);
             context.API.BackToQueryResults();
@@ -408,6 +412,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         var draft=await worker.RunAsync(SyncDraft).ConfigureAwait(false);
         if(draft is not null)await ShowRenameQueryAsync(draft,keyword).ConfigureAwait(false);
+        else return await ReturnToRenameAsync(keyword).ConfigureAwait(false);
         return false;
     }
 

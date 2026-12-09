@@ -14,7 +14,7 @@ internal sealed class RenameSession
     public RenameDraft? Current => Volatile.Read(ref draft);
 
     public RenameDraft Start(Identity target,string title,string alias,string group)
-        {
+    {
         long id=++revision;
         return draft=new(target,title,alias,group,false,id,id);
     }
@@ -41,13 +41,13 @@ internal sealed class RenameSession
 
     public RenameDraft? SwitchField(long expected,bool group)
     {
-        if(draft?.Revision!=expected)return null;
+        if(draft is null || draft.Revision!=expected)return null;
         return draft=draft with{EditingGroup=group,Revision=++revision};
     }
 
     public RenameDraft? Confirm(long expected)
     {
-        if(draft?.Revision!=expected || draft.Alias.Trim().Length>MaxLength || draft.Group.Trim().Length>MaxLength)return null;
+        if(draft is null || draft.Revision!=expected || draft.Alias.Trim().Length>MaxLength || draft.Group.Trim().Length>MaxLength)return null;
         return draft;
     }
 

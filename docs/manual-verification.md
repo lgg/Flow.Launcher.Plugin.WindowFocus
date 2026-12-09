@@ -8,6 +8,7 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Naming | `wf` exposes a naming command; right-click / Ctrl+O opens a menu with Name / rename window first; `wf rename chrome` enters inline naming on Enter |
 | Fast naming across monitors | Click different windows on two monitors; invoke Flow on each monitor and verify its own last active eligible window is first in `wf rename`. A filter excludes nonmatching windows; closing or moving a window does not prioritize a stale target |
 | Inline rename | Enter on a window opens `wf edit name`; type a name, optionally edit its group, and confirm Save. Before Save the old name is unchanged |
+| Repeat naming without editing the command | Save a name, click another window, reopen Flow with `wf rename` preserved; the newly focused window is first and selected automatically. Repeat on another monitor |
 | Resume draft | Type a name and immediately move focus away; reopen Flow and `wf rename`, resume the exact latest text. Cancel discards it; closing the target prevents saving |
 | Theme and optional editor | Switch Flow between light and dark application themes; inspect the separate rename and monitor dialogs, preview, diagnostics, confirmations and settings. Text, inputs, buttons and backgrounds must remain readable; optional editor preselects the alias |
 | Rapid search | Diagnostics scan count remains bounded; no window properties written by search or context menus |

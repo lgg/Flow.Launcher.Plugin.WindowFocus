@@ -20,7 +20,9 @@ public static class Program
             var app=new Application();
             var window=new Window{Title=FixtureTitle,Width=320,Height=180,ShowInTaskbar=true};
             window.Show();
-            Console.WriteLine(new WindowInteropHelper(window).Handle.ToInt64());
+            var second=new Window{Title=SecondFixtureTitle,Width=320,Height=180,ShowInTaskbar=true,WindowStartupLocation=WindowStartupLocation.CenterScreen};
+            second.Show();
+            Console.WriteLine($"{new WindowInteropHelper(window).Handle.ToInt64()} {new WindowInteropHelper(second).Handle.ToInt64()}");
             Console.Out.Flush();
             app.Run();
             return;
@@ -73,6 +75,7 @@ public static class Program
     }
 
     private const string FixtureTitle="WindowFocusPackageFixture_8D6F";
+    private const string SecondFixtureTitle="WindowFocusSecondFixture_8D6F";
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     private static extern nint GetProp(nint hwnd,string name);
 
@@ -88,8 +91,10 @@ public static class Program
         try
         {
             var line=fixture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
-            if(!long.TryParse(line,out var handle)||handle==0)throw new InvalidOperationException("Fixture window failed to initialize");
+            var handles=(line??"").Split(' ',StringSplitOptions.RemoveEmptyEntries);
+            if(handles.Length!=2 || !long.TryParse(handles[0],out var handle) || !long.TryParse(handles[1],out var secondHandle) || handle==0 || secondHandle==0)throw new InvalidOperationException("Fixture windows failed to initialize");
             var hwnd=new nint(handle);
+            var secondHwnd=new nint(secondHandle);
             Assert(entry.GetConstructor(Type.EmptyTypes) is not null,"Flow host can instantiate the public plugin entry point");
             var plugin=(IAsyncPlugin)Activator.CreateInstance(entry,BindingFlags.Instance|BindingFlags.NonPublic,null,new object[]{Path.Combine(testDir,"settings.json")},null)!;
             try
@@ -97,9 +102,10 @@ public static class Program
                 var api=DispatchProxy.Create<IPublicAPI,HostApi>();
                 var hostApi=(HostApi)(object)api;
                 plugin.InitAsync(new PluginInitContext(new PluginMetadata(),api)).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
-                List<Result> RunQuery(string query)
+                List<Result> RunQuery(string query,bool requery=false)
                 {
                     var q=new Query{ActionKeyword="wf",SearchTerms=query.Split(' ',StringSplitOptions.RemoveEmptyEntries)};
+                    typeof(Query).GetProperty(nameof(Query.IsReQuery))!.SetValue(q,requery);
                     typeof(Query).GetProperty(nameof(Query.Search))!.SetValue(q,query);
                     return plugin.QueryAsync(q,CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
                 }
@@ -126,9 +132,18 @@ public static class Program
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Real plugin search does not load the private desktop library");
                 var queryBox=new TextBox{Name="QueryTextBox"};
                 var hostWindow=new Window{Title="Package host",Width=440,Height=140,Content=queryBox};
+                NameScope.SetNameScope(hostWindow,new NameScope());
+                hostWindow.RegisterName("QueryTextBox",queryBox);
                 app.MainWindow=hostWindow;
                 hostWindow.Show();
                 hostApi.QueryBox=queryBox;
+                void DrainVisibility() => hostWindow.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
+                List<Result>? refreshed=null;
+                hostApi.OnReQuery=()=>refreshed=RunQuery(queryBox.Text[3..],true);
+                void RecordFocus(nint target)
+                {
+                    ((Task)workerRun.Invoke(worker,new object[]{(Action)(()=>record.Invoke(recent,new object[]{target})),CancellationToken.None})!).WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                }
                 bool Execute(Result result,Action? onTick=null)
                 {
                     var action=result.ExecuteAsync(new ActionContext()).AsTask();
@@ -171,6 +186,25 @@ public static class Program
                 queryBox.Text="wf edit group Package Test Group";
                 var save=RunQuery("edit group Package Test Group").Single(r=>r.Title=="Save name: Package Test Alias");
                 Assert(Execute(save),"Explicit save confirms the name and closes the launcher");
+                Assert(queryBox.Text=="wf rename","Save leaves the rename command ready for the next window");
+                hostApi.SetVisible(false);
+                RecordFocus(secondHwnd);
+                int beforeReopen=hostApi.RequeryCount;
+                hostApi.SetVisible(true);
+                DrainVisibility();
+                Assert(hostApi.RequeryCount==beforeReopen+1 && hostApi.LastReselect,"Reopening the unchanged rename command requests exactly one refresh and first-result selection");
+                Assert(refreshed?.FirstOrDefault()?.Title=="Rename: "+SecondFixtureTitle,"Reopening prioritizes the newly focused second window without editing the query");
+                Assert(queryBox.Text=="wf rename","Refresh leaves the saved command unchanged");
+                Assert(!Execute(rename) && queryBox.Text=="wf rename","A stale result from the preceding opening cannot rename the old window");
+                hostApi.SetVisible(false);
+                hostApi.SetVisible(true);
+                hostApi.SetVisible(false);
+                DrainVisibility();
+                Assert(hostApi.RequeryCount==beforeReopen+1,"An opening canceled by an immediate hide cannot refresh hidden results");
+                queryBox.Text="wf chrome";
+                hostApi.SetVisible(true);
+                DrainVisibility();
+                Assert(hostApi.RequeryCount==beforeReopen+1,"Opening a normal window search does not trigger a rename refresh");
                 Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Saved inline alias is searchable immediately");
                 Assert(RunQuery("group:Package").Any(r=>r.Title=="Package Test Alias"),"Saved inline group is searchable");
                 Assert(File.Exists(Path.Combine(testDir,"settings.json")),"Inline confirmation persists settings");
@@ -179,6 +213,11 @@ public static class Program
                 Assert(!Execute(repeated) && queryBox.Text=="wf edit name Package Test Alias","Existing alias is prefilled inline");
                 Assert(queryBox.SelectedText=="Package Test Alias","Existing inline alias is selected without removing the command prefix");
                 queryBox.Text="wf edit name Discard me";
+                int beforeDraft=hostApi.RequeryCount;
+                hostApi.SetVisible(false);
+                hostApi.SetVisible(true);
+                DrainVisibility();
+                Assert(hostApi.RequeryCount==beforeDraft && queryBox.Text=="wf edit name Discard me","Reopening the inline editor leaves the unsaved draft untouched");
                 var cancel=RunQuery("edit name Discard me").Single(r=>r.Title=="Cancel rename");
                 Assert(!Execute(cancel) && RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Cancel leaves saved alias unchanged");
                 Assert(!RunQuery("rename").Any(r=>r.Title.StartsWith("Resume rename:")),"Cancel clears pending session");
@@ -232,10 +271,30 @@ public static class Program
     {
         public TextBox? QueryBox {get;set;}
         public bool Dark {get;set;}
+        public bool Visible {get;private set;}=true;
+        public int RequeryCount {get;private set;}
+        public bool LastReselect {get;private set;}
+        public Action? OnReQuery {get;set;}
+        private VisibilityChangedEventHandler? visibility;
+        public void SetVisible(bool value)
+        {
+            Visible=value;
+            visibility?.Invoke(this,new VisibilityChangedEventArgs{IsVisible=value});
+        }
         public System.Collections.Concurrent.ConcurrentQueue<string> Errors {get;}=new();
         protected override object? Invoke(MethodInfo? targetMethod,object?[]? args)
         {
             if(targetMethod?.Name=="IsApplicationDarkTheme")return Dark;
+            if(targetMethod?.Name=="IsMainWindowVisible")return Visible;
+            if(targetMethod?.Name=="add_VisibilityChanged"){visibility+=(VisibilityChangedEventHandler)args![0]!;return null;}
+            if(targetMethod?.Name=="remove_VisibilityChanged"){visibility-=(VisibilityChangedEventHandler)args![0]!;return null;}
+            if(targetMethod?.Name=="ReQuery")
+            {
+                RequeryCount++;
+                LastReselect=args is {Length:>0} && args[0] is true;
+                OnReQuery?.Invoke();
+                return null;
+            }
             if(targetMethod?.Name=="ChangeQuery" && QueryBox is not null && args is {Length:>0} && args[0] is string query)QueryBox.Text=query;
             if(targetMethod?.Name=="LogException")
             {

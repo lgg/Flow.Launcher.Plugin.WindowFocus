@@ -195,7 +195,6 @@ internal sealed class WindowActions
     public static bool CanLaunch(OpenWindow w) => IsLaunchSupported(w) && File.Exists(w.Path);
     public void NewWindow(OpenWindow w)
     {
-        w=BindAllowed(w);
         if(!CanLaunch(w)) throw new InvalidOperationException("This application has no supported new-window command.");
         Launch(w.App,w.Path!);
     }

@@ -56,6 +56,7 @@ internal sealed partial class WorkspaceWindow
         var zone=layout.Zones.FirstOrDefault(z=>z.Id==zoneId);
         if(zone is null)return;
         Label(right,$"Zone · {zone.Stack.Count} windows");
+        if(data.State.ActivePreset==preset.Id&&data.State.ActiveRevision==preset.Revision&&data.State.SessionStacks.TryGetValue(zone.Id,out var sessionActive))Label(right,"Live active: "+ProfileLabel(sessionActive));
         Add(right,"Coordinates / size (%)",()=>Coordinates(layout,zone));
         var za=new WrapPanel();right.Children.Add(za);
         Add(za,"Split left/right",()=>Split(layout,zone,true));Add(za,"Split top/bottom",()=>Split(layout,zone,false));

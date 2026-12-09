@@ -128,16 +128,22 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         if(!before.Bounds.Intersect(monitor.Work).Valid)
             throw new InvalidOperationException("Original placement is outside the current monitor; manual restore required.");
         Position(key,before.MonitorId,before.Bounds,false,true);
-        if(before.PreviousBinding is { } previous)
+        try
         {
-            var other=Parse(previous);
-            if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)Below(key,other);
-            else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original stack neighbor is unavailable.");
+            if(before.PreviousBinding is { } previous)
+            {
+                var other=Parse(previous);
+                if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)Below(key,other);
+                else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original stack neighbor is unavailable.");
+            }
+            else if(before.ZOrder==0)Raise(key);
+            else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original z-order cannot be verified.");
         }
-        else if(before.ZOrder==0)Raise(key);
-        else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original z-order cannot be verified.");
-        if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
-        if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
+        finally
+        {
+            if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
+            if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
+        }
     }
     public void Below(Identity key,Identity active)
     {

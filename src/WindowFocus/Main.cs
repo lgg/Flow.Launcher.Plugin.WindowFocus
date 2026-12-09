@@ -375,9 +375,9 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         foreach(var preset in candidates.OrderByDescending(p=>p.Name.Equals(string.Join(" ",terms.Select(t=>t.Value)),StringComparison.OrdinalIgnoreCase)).ThenBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(p=>p.Id))
         {
             var ids=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
-            int available=state.Profiles.Count(p=>ids.Contains(p.Id)&&p.Binding is not null&&windows.Any(w=>w.Key.RecordKey==p.Binding&&w.CurrentDesktop==true));
+            int available=state.Profiles.Count(p=>ids.Contains(p.Id)&&p.Binding is not null&&windows.Any(w=>w.Key.RecordKey==p.Binding&&w.CurrentDesktop==true&&!w.Restricted));
             string suffix=candidates.Count(p=>p.Name.Equals(preset.Name,StringComparison.OrdinalIgnoreCase))>1?" · "+preset.Id.ToString("N")[..8]:"";
-            var result=WorkflowCommand("Apply: "+preset.Name+suffix,$"{available}/{ids.Count} available · "+(state.ActivePreset==preset.Id?(state.Partial?"Partially applied":"Active"):"Saved layout"),()=>ApplyWorkspaceAsync(preset.Id,preset.Revision));
+            var result=WorkflowCommand("Apply: "+preset.Name+suffix,$"{available}/{ids.Count} available · "+(state.ActivePreset==preset.Id?(state.ActiveRevision!=preset.Revision?"Older revision applied":state.Partial?"Partially applied":"Active"):"Saved layout"),()=>ApplyWorkspaceAsync(preset.Id,preset.Revision));
             result.RecordKey="preset:"+preset.Id.ToString("N");
             result.ContextData=new PresetContext(preset.Id,preset.Revision);
             result.AddSelectedCount=false;

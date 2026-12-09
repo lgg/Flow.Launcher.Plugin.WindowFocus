@@ -40,7 +40,8 @@ internal sealed partial class WorkspaceWindow : Window
     private bool closed,busy,dark,highContrast;
     private bool leftVisible=true,rightVisible=true,showLive;
     private double zoom=1;
-    private Point dragStart;
+    private Point dragStart,panStart;
+    private double panX,panY;
     private string inventoryFilter="All",inventorySort="Name";
     private readonly TextBlock inventoryCount=new();
     private string dropMode="Stack";
@@ -90,6 +91,19 @@ internal sealed partial class WorkspaceWindow : Window
         windows.MouseDoubleClick+=async (_,_)=>await Safe(RenameSelected);
         filter.TextChanged+=(_,_)=>RenderInventory();
         AutomationProperties.SetName(filter,"Filter windows");AutomationProperties.SetName(windows,"Window inventory");
+        mapScroll.PreviewMouseDown+=(_,e)=>{
+            if(e.ChangedButton!=MouseButton.Middle)return;
+            panStart=e.GetPosition(mapScroll);panX=mapScroll.HorizontalOffset;panY=mapScroll.VerticalOffset;
+            mapScroll.CaptureMouse();e.Handled=true;
+        };
+        mapScroll.PreviewMouseMove+=(_,e)=>{
+            if(!mapScroll.IsMouseCaptured)return;
+            if(e.MiddleButton!=MouseButtonState.Pressed){mapScroll.ReleaseMouseCapture();return;}
+            var delta=e.GetPosition(mapScroll)-panStart;
+            mapScroll.ScrollToHorizontalOffset(panX-delta.X);mapScroll.ScrollToVerticalOffset(panY-delta.Y);
+            e.Handled=true;
+        };
+        mapScroll.PreviewMouseUp+=(_,e)=>{if(e.ChangedButton==MouseButton.Middle&&mapScroll.IsMouseCaptured){mapScroll.ReleaseMouseCapture();e.Handled=true;}};
         mapScroll.PreviewMouseWheel+=(_,e)=>{
             if((Keyboard.Modifiers&ModifierKeys.Control)==0)return;
             zoom=Math.Clamp(zoom*(e.Delta>0?1.15:1/1.15),.3,5);RenderMap();e.Handled=true;
@@ -195,7 +209,7 @@ internal sealed partial class WorkspaceWindow : Window
         var presets=new ListBox{MaxHeight=150,MinHeight=48};
         foreach(var preset in data.State.Presets.OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase))
         {
-            var item=new ListBoxItem{Content=preset.Name+(preset.Id==data.State.ActivePreset?(data.State.Partial?" · partial":" · active"):""),Tag=preset};
+            var item=new ListBoxItem{Content=preset.Name+(preset.Id==data.State.ActivePreset?(preset.Revision!=data.State.ActiveRevision?" · applied older revision":data.State.Partial?" · partial":" · active"):""),Tag=preset};
             presets.Items.Add(item);if(preset.Id==Current?.Id)presets.SelectedItem=item;
         }
         AutomationProperties.SetName(presets,"Saved presets");
@@ -216,7 +230,7 @@ internal sealed partial class WorkspaceWindow : Window
         RenderInventory();RenderMap();RenderProperties();
         var active=data.State.Presets.FirstOrDefault(p=>p.Id==data.State.ActivePreset);
         status.Text=(draft is not null?"Draft autosaved · no windows moved":selected is not null?"Saved preset · explicit Apply required":"Create or capture a preset")+
-            (active is not null?$" · Active: {active.Name}"+(data.State.Partial?" (partial)":""):"");
+            (active is not null?$" · Active: {active.Name}"+(active.Revision!=data.State.ActiveRevision?" (older revision)":data.State.Partial?" (partial)":""):"");
     }
     private void RenderInventory()
     {

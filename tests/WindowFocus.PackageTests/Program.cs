@@ -317,6 +317,35 @@ public static class Program
                 Assert(quick.ContextData is not null&&quick.AsyncAction is not null&& !string.IsNullOrEmpty(quick.RecordKey),"Quick Apply exposes a durable preset result");
                 Assert(((IContextMenu)plugin).LoadContextMenus(quick).Any(x=>x.Title=="Open preset in Workspace"),"Preset supports explicit non-applying context action");
                 Workspace().Close();
+                // This gate requires a real current desktop; an unknown desktop must never
+                // be treated as eligible merely to make a native integration test pass.
+                using(var json=JsonDocument.Parse(File.ReadAllText(settings)))
+                {
+                    var ws=json.RootElement.GetProperty("Workspace");
+                    var saved=ws.GetProperty("Presets").EnumerateArray().Single(p=>p.GetProperty("Name").GetString()=="Package fixture layout");
+                    Assert(saved.GetProperty("Layouts").EnumerateArray().SelectMany(m=>m.GetProperty("Zones").EnumerateArray()).Any(z=>z.GetProperty("Stack").GetArrayLength()>0),"Captured named real fixture has an assigned zone");
+                }
+                int dx=before.Right-before.Left,dy=before.Bottom-before.Top;
+                Assert(SetWindowPos(hwnd,0,before.Left+36,before.Top+24,dx,dy,0x0010|0x0004),"Move real fixture before explicit Apply");
+                PumpUntil(()=>Position(hwnd)!=before,"Fixture move became visible");
+                var displaced=Position(hwnd);
+                bool appliedDialog=false;
+                Assert(Execute(quick,()=>{
+                    var report=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title is "Layout applied" or "Layout partially applied");
+                    if(report is null||appliedDialog)return;
+                    appliedDialog=true;report.DialogResult=true;
+                })&&appliedDialog,"Quick Apply completes and reports its outcome");
+                var after=Position(hwnd);
+                Assert(Math.Abs(after.Left-before.Left)<=8&&Math.Abs(after.Top-before.Top)<=8,"Explicit Apply restores captured fixture location");
+                Assert(Position(secondHwnd)==secondBefore,"Unassigned fixture remains untouched by default");
+                bool undoDialog=false;
+                Assert(Execute(RunQuery("undo").Single(),()=>{
+                    var report=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Undo last layout");
+                    if(report is null||undoDialog)return;
+                    undoDialog=true;report.DialogResult=true;
+                })&&undoDialog,"Undo restores the verified snapshot");
+                after=Position(hwnd);
+                Assert(Math.Abs(after.Left-displaced.Left)<=8&&Math.Abs(after.Top-displaced.Top)<=8,"Undo restores pre-Apply fixture location");
                 Assert(!app.Windows.OfType<Window>().Any(w=>w.Title=="Window Focus — Workspace"),"Workspace closes and detaches its view");
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

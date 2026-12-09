@@ -224,7 +224,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             if(!began){ClearActive(state);state.Undo=null;}
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
             state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
-            state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Where(z=>z.Active.HasValue).ToDictionary(z=>z.Id,z=>z.Active!.Value);
+            state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Select(z=>(Zone:z,Active:z.Stack.Where(applied.Contains).OrderBy(profileId=>profileId==z.Active).LastOrDefault())).Where(x=>x.Active!=Guid.Empty).ToDictionary(x=>x.Zone.Id,x=>x.Active);
         });
         return report;
     }

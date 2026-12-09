@@ -131,15 +131,21 @@ internal static class WorkspaceExecution
             {
                 results.Add(new(placement.ProfileId,"Failed",ex.Message));
             }
-            try
-            {
-                if(!native.Changed(before)){undo.RemoveAt(undo.Count-1);persistUndo(undo);}
-            }
+        }
+        // Later stack moves may affect the z-order of earlier members. Compare all
+        // captured windows only after the complete layout has been placed.
+        var changed=new List<PlacementSnapshot>();
+        foreach(var before in undo)
+        {
+            try{if(native.Changed(before))changed.Add(before);}
             catch(Exception ex) when(IsExpected(ex))
             {
+                changed.Add(before);
+                var placement=originals.First(x=>x.Before.Binding==before.Binding).Placement;
                 results.Add(new(placement.ProfileId,"Failed","Could not verify original window after placement: "+ex.Message));
             }
         }
+        if(changed.Count!=undo.Count)persistUndo(changed);
         return new(results,false);
     }
     public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist,CancellationToken token=default)

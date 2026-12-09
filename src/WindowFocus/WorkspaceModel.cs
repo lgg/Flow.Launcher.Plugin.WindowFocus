@@ -36,7 +36,7 @@ internal sealed record NormalRect(double X,double Y,double Width,double Height)
 }
 internal sealed record Zone(Guid Id,NormalRect Rect,List<Guid> Stack,Guid? Active=null);
 internal sealed record MonitorLayout(string MonitorId,LayoutMode Mode,int Rows,int Columns,List<Zone> Zones,
-    List<double>? RowWeights=null,List<double>? ColumnWeights=null);
+    List<double>? RowWeights=null,List<double>? ColumnWeights=null,bool Snap=false);
 internal sealed record WorkspacePreset(Guid Id,string Name,long Revision,List<MonitorLayout> Layouts,
     OutsidePolicy Outside=OutsidePolicy.Keep,string? OutsideMonitor=null,MissingMonitorPolicy Missing=MissingMonitorPolicy.Skip,
     LatePolicy Late=LatePolicy.Manual,int Gap=0,bool Undo=true,Guid? Focus=null);

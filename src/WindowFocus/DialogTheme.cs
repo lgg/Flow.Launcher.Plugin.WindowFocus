@@ -43,6 +43,18 @@ internal static class DialogTheme
         window.Resources[SystemColors.WindowTextBrushKey]=foreground;
         window.Resources[SystemColors.ControlBrushKey]=field;
         window.Resources[SystemColors.ControlTextBrushKey]=foreground;
+        window.Resources[SystemColors.HighlightBrushKey]=accent;
+        window.Resources[SystemColors.HighlightTextBrushKey]=highContrast?SystemColors.HighlightTextBrush:Brush(dark?"#151515":"#FFFFFF");
+        window.Resources[SystemColors.InactiveSelectionHighlightBrushKey]=hover;
+        window.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey]=foreground;
+        foreach(var type in new[]{typeof(ListBox),typeof(ListBoxItem),typeof(ComboBox),typeof(ComboBoxItem),typeof(MenuItem),typeof(CheckBox)})
+        {
+            var control=new Style(type);
+            control.Setters.Add(new Setter(Control.ForegroundProperty,foreground));
+            control.Setters.Add(new Setter(Control.BackgroundProperty,field));
+            control.Setters.Add(new Setter(Control.BorderBrushProperty,border));
+            window.Resources[type]=control;
+        }
         var text=new Style(typeof(TextBlock));
         text.Setters.Add(new Setter(TextBlock.ForegroundProperty,foreground));
         window.Resources[typeof(TextBlock)]=text;
@@ -100,13 +112,15 @@ internal static class DialogTheme
         buttonFocus.Setters.Add(new Setter(Control.BorderBrushProperty,accent));
         button.Triggers.Add(buttonFocus);
         window.Resources[typeof(Button)]=button;
-        window.SourceInitialized+=(_,_)=>{
+        void Caption()
+        {
             if(highContrast)return;
             int value=dark?1:0;
             var hwnd=new WindowInteropHelper(window).Handle;
             if(DwmSetWindowAttribute(hwnd,20,ref value,sizeof(int))!=0)
                 DwmSetWindowAttribute(hwnd,19,ref value,sizeof(int));
-        };
+        }
+        if(new WindowInteropHelper(window).Handle==0)window.SourceInitialized+=(_,_)=>Caption();else Caption();
     }
 
     private static SolidColorBrush Brush(string hex)

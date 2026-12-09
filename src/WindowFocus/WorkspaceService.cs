@@ -50,7 +50,7 @@ internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops
             if(current is not null&&current.Revision!=draft.BaseRevision||current is null&&draft.BaseRevision!=0)
                 throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
             saved=draft.Preset with{Revision=checked((current?.Revision??0)+1),Name=draft.Preset.Name.Trim()};
-            state.Presets.RemoveAll(p=>p.Id==saved.Id);
+            state.Presets.RemoveAll(p=>p.Id==draft.Preset.Id);
             state.Presets.Add(saved);
             state.Draft=null;
         });
@@ -131,14 +131,14 @@ internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops
     public void DeleteProfile(Guid id)
     {
         profiles.EditWorkspace(state=>{
-            if(!state.Profiles.RemoveAll(p=>p.Id==id).Equals(1))throw new InvalidOperationException("Profile no longer exists.");
+            if(state.Profiles.RemoveAll(p=>p.Id==id)!=1)throw new InvalidOperationException("Profile no longer exists.");
             for(int i=0;i<state.Presets.Count;i++)
             {
                 var preset=state.Presets[i];
                 if(preset.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)))
                     state.Presets[i]=WorkspaceGeometry.Assign(preset,id,null) with{Revision=checked(preset.Revision+1)};
             }
-            if(state.Draft is { } draft&&draft.Preset.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)))
+            if(state.Draft is { } draft)
             {
                 var saved=state.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id);
                 state.Draft=new(WorkspaceGeometry.Assign(draft.Preset,id,null),saved?.Revision??0);

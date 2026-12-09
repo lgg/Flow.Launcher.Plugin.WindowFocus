@@ -139,7 +139,12 @@ public static class Program
                 hostApi.QueryBox=queryBox;
                 void DrainVisibility() => hostWindow.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
                 List<Result>? refreshed=null;
-                hostApi.OnReQuery=()=>refreshed=RunQuery(queryBox.Text[3..],true);
+                hostApi.OnReQuery=()=>{
+                    string text=queryBox.Text.TrimStart();
+                    refreshed=text.StartsWith("wf ",StringComparison.OrdinalIgnoreCase)
+                        ?RunQuery(text[3..],true)
+                        :text.Equals("wf",StringComparison.OrdinalIgnoreCase)?RunQuery("",true):new List<Result>();
+                };
                 void RecordFocus(nint target)
                 {
                     ((Task)workerRun.Invoke(worker,new object[]{(Action)(()=>record.Invoke(recent,new object[]{target})),CancellationToken.None})!).WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();

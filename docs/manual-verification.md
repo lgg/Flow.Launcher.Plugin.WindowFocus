@@ -1,6 +1,6 @@
 # Windows integration verification
 
-Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core and native HWND/settings tests do not substitute for these interactive tests.
+Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core, native HWND/settings and STA worker tests do not substitute for these interactive tests.
 
 | Scenario | Expected behavior |
 | --- | --- |
@@ -17,6 +17,8 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Restart Flow | Preferences persist; no orphan hooks; previously closed windows do not appear |
 | Export/import | Monitor aliases and options round-trip without exporting window identities |
 | Bulk recovery confirmation | A window moved back on-screen while confirmation is open is not moved again |
+| Slow or unresponsive application | During a move or focus attempt Flow Launcher remains responsive; errors are reported without terminating the plugin |
+| Rapid query changes | Obsolete scans are canceled and the latest query returns correct results |
 | Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
 | Malformed settings | Original is preserved on next successful write, and error is displayed |
 

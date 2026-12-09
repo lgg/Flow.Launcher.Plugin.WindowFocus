@@ -22,18 +22,26 @@ internal sealed class DesktopService
     public IReadOnlyList<DesktopInfo> List()
     {
         if(Environment.TickCount64>=nextInternalAttempt)
+        {
         try
         {
             var list=VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
             if(list.Length>0){ListingStatus="Shell desktop API";return list;}
             ListingStatus="Shell API returned no desktops; registry fallback";
+            nextInternalAttempt=Environment.TickCount64+10000;
         }
         catch(Exception ex) when(ex is COMException or NotSupportedException or TypeInitializationException or InvalidOperationException or System.Reflection.TargetInvocationException or TypeLoadException or InvalidCastException)
         {
             nextInternalAttempt=Environment.TickCount64+10000;
             ListingStatus=$"Registry fallback ({ex.GetType().Name})";
         }
-        return ReadRegistry();
+        }
+        try { return ReadRegistry(); }
+        catch(Exception ex) when(ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)
+        {
+            ListingStatus=$"Desktop discovery unavailable ({ex.GetType().Name})";
+            return Array.Empty<DesktopInfo>();
+        }
     }
     private static IReadOnlyList<DesktopInfo> ReadRegistry()
     {
@@ -51,19 +59,42 @@ internal sealed class DesktopService
         }
         return list;
     }
+    public sealed class Lookup : IDisposable
+    {
+        private IManager? manager;
+        internal Lookup()
+        {
+            try { manager=Manager; }
+            catch(Exception ex) when(ex is COMException or InvalidCastException or TypeLoadException) { }
+        }
+        public (Guid Id,bool? Current) Identify(nint h)
+        {
+            if(manager is null)return (Guid.Empty,null);
+            try
+            {
+                Guid id=manager.GetWindowDesktopId(h,out var value)==0?value:Guid.Empty;
+                bool? current=manager.IsWindowOnCurrentVirtualDesktop(h,out bool isCurrent)==0?isCurrent:null;
+                return (id,current);
+            }
+            catch(COMException) { return (Guid.Empty,null); }
+        }
+        public void Dispose()
+        {
+            if(manager is not null)
+            {
+                Marshal.ReleaseComObject(manager);
+                manager=null;
+            }
+        }
+    }
+
+    public Lookup CreateLookup() => new();
     public (Guid Id,bool? Current) Identify(nint h)
     {
-        IManager? m=null;
-        try
-        {
-            m=Manager;
-            Guid id=m.GetWindowDesktopId(h,out var value)==0?value:Guid.Empty;
-            bool? current=m.IsWindowOnCurrentVirtualDesktop(h,out bool isCurrent)==0?isCurrent:null;
-            return (id,current);
-        }
-        catch(Exception ex) when(ex is COMException or InvalidCastException or TypeLoadException) { return (Guid.Empty,null); }
-        finally { if(m is not null) Marshal.ReleaseComObject(m); }
+        using var lookup=CreateLookup();
+        return lookup.Identify(h);
     }
+
     private static nint Require(Identity key)
     {
         if(key.Marker==0 || !WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window is no longer available.");

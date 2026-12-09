@@ -56,9 +56,9 @@ Press **Enter** to focus a window or open its context menu for additional action
 - **Bring here** — move it to the current desktop and cursor monitor
 - **Recover** — restore and center it on a monitor without moving it to another desktop
 
-Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry or browser extension is required.
+Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry, browser extension or administrator rights are required.
 
-Windows may restrict protected windows, foreground activation, previews or virtual desktop operations. New-window support depends on the application.
+Window operations run outside Flow Launcher's UI thread. Windows may restrict protected windows, foreground activation, previews or virtual desktop operations. New-window support depends on the application.
 
 ## Development
 

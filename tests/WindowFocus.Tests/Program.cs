@@ -50,4 +50,5 @@ Assert(!Identity.TryParse("0:22:33:4567:890",out _),"Reject null window handle")
 Assert(!Identity.TryParse("4D2:22:33:4567:0",out _),"Reject zero marker");
 Assert(!Identity.TryParse("not-an-identity",out _),"Reject malformed identity");
 NativeIdentityTests.Run(Assert);
+StaWorkerTests.Run(Assert);
 Console.WriteLine("All Window Focus tests passed.");

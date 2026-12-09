@@ -268,7 +268,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private void Diagnostics()
     {
         var (windows,ds)=Snapshot(true);
-        var monitors=WindowRegistry.Monitors();
+        var monitors=Volatile.Read(ref this.monitors);
         string text=$"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\n\n"+
             string.Join("\n",monitors.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         OnUi(()=>{MessageBox.Show(text,"Window Focus diagnostics",MessageBoxButton.OK,MessageBoxImage.Information);});
@@ -296,8 +296,13 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         named.Click+=async (_,_)=>await SaveOptions();current.Click+=async (_,_)=>await SaveOptions();
         panel.Children.Add(named);panel.Children.Add(current);
         panel.Children.Add(new TextBlock{Text="Monitor names",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,20,0,8)});
-        foreach(var m in Volatile.Read(ref monitors))
+        var monitorPanel=new StackPanel();
+        panel.Children.Add(monitorPanel);
+        void PopulateMonitors()
         {
+            monitorPanel.Children.Clear();
+            foreach(var m in Volatile.Read(ref monitors))
+            {
             var b=new Button{Content=profiles.MonitorName(m),HorizontalContentAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,2,0,2)};
             b.Click+=async (_,_)=>{
                 var old=profiles.MonitorName(m);
@@ -308,8 +313,14 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                     finally { b.Content=profiles.MonitorName(m);b.IsEnabled=true; }
                 }
             };
-            panel.Children.Add(b);
+            monitorPanel.Children.Add(b);
+            }
         }
+        PopulateMonitors();
+        panel.Loaded+=async (_,_)=>{
+            await PerformAsync(()=>Volatile.Write(ref monitors,WindowRegistry.Monitors()),false);
+            PopulateMonitors();
+        };
         void Add(string title,Action click)
         {
             var b=new Button{Content=title,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,6,0,0),HorizontalAlignment=HorizontalAlignment.Left};

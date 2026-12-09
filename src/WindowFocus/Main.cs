@@ -44,7 +44,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }
         catch
         {
-            worker.Stop(()=>recent?.Dispose());
+            worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
             throw;
         }
     }
@@ -57,7 +57,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             var displays=WindowRegistry.Monitors();
             var windows=registry.Scan(displays,token);
+            var previousDesktopError=desktops.LastListingError;
             var ds=desktops.List();
+            if(desktops.LastListingError is { } desktopError && !ReferenceEquals(previousDesktopError,desktopError))
+                context.API.LogException(nameof(Main),"Virtual desktop discovery failed; using registry metadata",desktopError);
             token.ThrowIfCancellationRequested();
             snapshot=windows;
             Volatile.Write(ref desktopList,ds);
@@ -404,7 +407,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         disposed=true;
         if(worker is not null)
         {
-            worker.Stop(()=>recent?.Dispose());
+            worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
             _=worker.Completion.ContinueWith(t=>context.API.LogException(nameof(Main),"Native worker shutdown failed",t.Exception!.GetBaseException()),CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
         }
     }

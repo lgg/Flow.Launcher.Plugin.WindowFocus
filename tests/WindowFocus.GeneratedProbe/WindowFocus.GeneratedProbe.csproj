@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <AssemblyName>VirtualDesktop.10.0.19045.0.generated.dll</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Slions.VirtualDesktop" Version="6.9.2" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

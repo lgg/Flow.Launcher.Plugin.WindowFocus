@@ -44,7 +44,7 @@ jobs:
           $dllVersion = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path (Join-Path artifacts/WindowFocus $plugin.ExecuteFileName)).Path).Version.ToString(3)
           if ($dllVersion -ne $plugin.Version) { throw 'Assembly version mismatch' }
           if ($plugin.MinimumAppVersion -ne '2.1.4') { throw 'Unexpected minimum Flow Launcher version' }
-          foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath)) {
+          foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath, 'VirtualDesktop.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Flow.Launcher.Plugin.WindowFocus.deps.json')) {
             if (!(Test-Path (Join-Path artifacts/WindowFocus $file))) { throw "Missing $file" }
           }
           if (Test-Path artifacts/WindowFocus/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be bundled' }
@@ -52,7 +52,7 @@ jobs:
           Compress-Archive -Path artifacts/WindowFocus/* -DestinationPath "artifacts/$zip"
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/$zip").Path)
           try {
-            foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath)) {
+            foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath, 'VirtualDesktop.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Flow.Launcher.Plugin.WindowFocus.deps.json')) {
               if (!($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq $file.Replace('\', '/') })) { throw "Invalid ZIP layout: $file" }
             }
           } finally { $archive.Dispose() }
@@ -60,6 +60,26 @@ jobs:
           "$hash  $zip" | Set-Content "artifacts/$zip.sha256" -Encoding ascii
           "VERSION=$($plugin.Version)" >> $env:GITHUB_ENV
           "ZIP=$zip" >> $env:GITHUB_ENV
+      - name: Test installed package in isolated host context
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "artifacts/$env:ZIP" artifacts/installed
+          dotnet build tests/WindowFocus.GeneratedProbe/WindowFocus.GeneratedProbe.csproj -c Release -p:TreatWarningsAsErrors=true -o artifacts/probe-build
+          if ($LASTEXITCODE -ne 0) { throw 'Generated probe build failed' }
+          New-Item -ItemType Directory artifacts/probe | Out-Null
+          Copy-Item artifacts/probe-build/VirtualDesktop.10.0.19045.0.generated.dll.dll artifacts/probe/
+          $probe = (Resolve-Path artifacts/probe/VirtualDesktop.10.0.19045.0.generated.dll.dll).Path
+          $plugin = (Resolve-Path artifacts/installed/Flow.Launcher.Plugin.WindowFocus.dll).Path
+          dotnet build tests/WindowFocus.PackageTests/WindowFocus.PackageTests.csproj -c Release -p:TreatWarningsAsErrors=true -o artifacts/package-tests
+          if ($LASTEXITCODE -ne 0) { throw 'Package test build failed' }
+          foreach ($mode in @('default','loadfile')) {
+            dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe $mode
+            if ($LASTEXITCODE -ne 0) { throw "Installed package dependency test failed: $mode" }
+          }
+          Remove-Item artifacts/installed/VirtualDesktop.dll
+          dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe missing
+          if ($LASTEXITCODE -ne 0) { throw 'Optional dependency fallback test failed' }
       - name: Publish GitHub release
         if: github.ref == 'refs/heads/master'
         shell: pwsh

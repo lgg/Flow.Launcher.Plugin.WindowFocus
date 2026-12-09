@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 using WindowsDesktop;
 
@@ -21,8 +22,10 @@ internal sealed class DesktopService : IDisposable
     private VirtualDesktopBinding? binding;
     public Exception? LastListingError {get;private set;}
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal void EnsureBinding() => binding ??= new VirtualDesktopBinding(typeof(VirtualDesktop).Assembly);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private IReadOnlyList<DesktopInfo> ListNative()
     {
         EnsureBinding();
@@ -129,8 +132,14 @@ internal sealed class DesktopService : IDisposable
                 throw new InvalidOperationException("Windows could not identify the virtual desktop for this hidden window.");
             return;
         }
+        SwitchNative(key);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void SwitchNative(Identity key)
+    {
         EnsureBinding();
-        var target=VirtualDesktop.FromHwnd(h) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
+        var target=VirtualDesktop.FromHwnd(Require(key)) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
         Require(key);
         target.Switch();
         for(int i=0;i<20;i++)
@@ -144,6 +153,12 @@ internal sealed class DesktopService : IDisposable
     {
         var h=Require(key);
         if(Identify(h).Current==true) return;
+        BringNative(key);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void BringNative(Identity key)
+    {
         EnsureBinding();
         var target=VirtualDesktop.Current;
         VirtualDesktop.MoveToDesktop(Require(key),target);
@@ -151,6 +166,13 @@ internal sealed class DesktopService : IDisposable
         throw new InvalidOperationException("Windows did not move the window to the current desktop.");
     }
     public void Move(Identity key,Guid id)
+    {
+        Require(key);
+        MoveNative(key,id);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void MoveNative(Identity key,Guid id)
     {
         EnsureBinding();
         var target=VirtualDesktop.GetDesktops().FirstOrDefault(d=>d.Id==id) ?? throw new InvalidOperationException("The desktop no longer exists.");

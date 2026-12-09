@@ -73,7 +73,7 @@ jobs:
           $plugin = (Resolve-Path artifacts/installed/Flow.Launcher.Plugin.WindowFocus.dll).Path
           dotnet build tests/WindowFocus.PackageTests/WindowFocus.PackageTests.csproj -c Release -p:TreatWarningsAsErrors=true -o artifacts/package-tests
           if ($LASTEXITCODE -ne 0) { throw 'Package test build failed' }
-          foreach ($mode in @('default','loadfile')) {
+          foreach ($mode in @('unbound','default','loadfile')) {
             dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe $mode
             if ($LASTEXITCODE -ne 0) { throw "Installed package dependency test failed: $mode" }
           }

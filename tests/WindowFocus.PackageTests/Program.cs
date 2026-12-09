@@ -17,12 +17,26 @@ internal static class Program
         var entry=plugin.ExportedTypes.Single(t=>t.IsClass && !t.IsAbstract && typeof(IAsyncPlugin).IsAssignableFrom(t));
         Assert(entry.FullName=="WindowFocus.Main","Package entry point uses the host plugin interface");
         var desktopType=plugin.GetType("WindowFocus.DesktopService",true)!;
-        using var desktop=(IDisposable)Activator.CreateInstance(desktopType)!;
+        using var desktop=(IDisposable)Activator.CreateInstance(desktopType,nonPublic:true)!;
         if(mode=="missing")
         {
             var list=desktopType.GetMethod("List")!.Invoke(desktop,null);
             Assert(list is System.Collections.IEnumerable,"Missing optional desktop dependency does not break window discovery");
             Assert(desktopType.GetProperty("LastListingError")!.GetValue(desktop) is Exception,"Desktop dependency failure is retained for diagnostics");
+            return;
+        }
+
+        if(mode=="unbound")
+        {
+            context.LoadFromAssemblyName(new AssemblyName("VirtualDesktop, Version=6.9.2.0, Culture=neutral, PublicKeyToken=null"));
+            bool failed=false;
+            try
+            {
+                var unbound=AssemblyLoadContext.Default.LoadFromAssemblyPath(probePath);
+                _=unbound.GetTypes().Single(t=>t.FullName=="GeneratedProbe.IGeneratedInterface").GetProperty("Desktop")!.PropertyType;
+            }
+            catch(Exception ex) when(ex is FileNotFoundException or FileLoadException or ReflectionTypeLoadException or TypeLoadException) { failed=true; }
+            Assert(failed,"Unbound isolated dependency reproduces the reported assembly load failure");
             return;
         }
 

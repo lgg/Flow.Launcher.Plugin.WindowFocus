@@ -24,6 +24,9 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private TextBox? inputBox;
     private bool inputAttached;
     private string inputKeyword="wf";
+    private string lastActionKeyword="wf";
+    private long visibilityEpoch;
+    private bool visibilitySubscribed;
 
     private void CaptureRenameInput(object sender,TextChangedEventArgs e)
     {
@@ -95,6 +98,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;
                 recent=new RecentWindows();
             }).ConfigureAwait(false);
+            context.API.VisibilityChanged+=OnLauncherVisibilityChanged;
+            visibilitySubscribed=true;
             if(profiles.LoadError is not null)
                 Notify("Settings could not be loaded. The original file will be backed up before saving.");
         }
@@ -103,6 +108,28 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
             throw;
         }
+    }
+
+    private void OnLauncherVisibilityChanged(object sender,VisibilityChangedEventArgs args)
+    {
+        long epoch=Interlocked.Increment(ref visibilityEpoch);
+        if(!args.IsVisible || disposed || dispatcher.HasShutdownStarted)return;
+        _=dispatcher.InvokeAsync(()=>{
+            if(disposed || epoch!=Volatile.Read(ref visibilityEpoch) || !context.API.IsMainWindowVisible())return;
+            try
+            {
+                if(Application.Current?.MainWindow?.FindName("QueryTextBox") is not TextBox box)return;
+                string text=box.Text.TrimStart();
+                int separator=text.IndexOf(' ');
+                if(separator<0 || !text[..separator].Equals(Volatile.Read(ref lastActionKeyword),StringComparison.OrdinalIgnoreCase))return;
+                if(!Search.TryRenameQuery(text[(separator+1)..],out _))return;
+                context.API.ReQuery(true);
+            }
+            catch(Exception ex)
+            {
+                context.API.LogException(nameof(Main),"Could not refresh rename results on launcher open",ex);
+            }
+        },DispatcherPriority.Background);
     }
 
     private (IReadOnlyList<OpenWindow> Windows,IReadOnlyList<DesktopInfo> Desktops) Snapshot(bool force=false,CancellationToken token=default)
@@ -190,6 +217,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(disposed)return new();
         token.ThrowIfCancellationRequested();
+        if(!string.IsNullOrWhiteSpace(query.ActionKeyword))Volatile.Write(ref lastActionKeyword,query.ActionKeyword);
         var command=SpecialCommand((query.Search??"").Trim());
         if(command is not null)return new(){command};
         try
@@ -643,6 +671,12 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(disposed)return;
         disposed=true;
+        Interlocked.Increment(ref visibilityEpoch);
+        if(visibilitySubscribed)
+        {
+            context.API.VisibilityChanged-=OnLauncherVisibilityChanged;
+            visibilitySubscribed=false;
+        }
         if(dispatcher is not null && !dispatcher.HasShutdownStarted)
         {
             if(dispatcher.CheckAccess())DetachRenameInput();else _=dispatcher.InvokeAsync(DetachRenameInput);

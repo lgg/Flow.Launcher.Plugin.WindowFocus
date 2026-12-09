@@ -105,6 +105,7 @@ internal static class WorkspaceExecution
     {
         var results=plan.Skipped.Select(s=>new PlacementResult(s.ProfileId,"Skipped",s.Reason)).ToList();
         var undo=new List<PlacementSnapshot>();
+        if(token.IsCancellationRequested)return new(results,true);
         persistUndo(undo);
         foreach(var placement in plan.Placements)
         {

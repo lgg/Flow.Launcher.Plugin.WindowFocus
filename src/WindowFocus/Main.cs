@@ -538,7 +538,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var current=await worker.RunAsync(()=>{
             var bound=WindowActions.Bind(w);
             var p=profiles.Get(bound.Key);
-            return (Title:Native.Title(bound.Key.Handle),Profile:p,Key:bound.Key);
+            return (Title:Native.Title(bound.Key.Handle),Profile:p,Key:bound.Key,Path:bound.Path,App:bound.App,WindowClass:bound.WindowClass);
         }).ConfigureAwait(false);
         var values=await OnUiAsync(()=>Editor.Edit("Name this window",current.Title,new[]{("Window name",current.Profile.Alias),("Group (optional)",current.Profile.Group)},context.API.IsApplicationDarkTheme())).ConfigureAwait(false);
         if(values is null)return false;

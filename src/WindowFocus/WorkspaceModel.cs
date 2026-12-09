@@ -41,7 +41,7 @@ internal sealed record WorkspacePreset(Guid Id,string Name,long Revision,List<Mo
     OutsidePolicy Outside=OutsidePolicy.Keep,string? OutsideMonitor=null,MissingMonitorPolicy Missing=MissingMonitorPolicy.Skip,
     LatePolicy Late=LatePolicy.Manual,int Gap=0,bool Undo=true,Guid? Focus=null);
 internal sealed record WorkspaceDraft(WorkspacePreset Preset,long BaseRevision);
-internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bounds,bool Minimized,bool Maximized,int ZOrder,bool Topmost=false);
+internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bounds,bool Minimized,bool Maximized,int ZOrder,bool Topmost=false,string? PreviousBinding=null);
 internal sealed record WorkspaceUndo(DateTimeOffset Created,List<PlacementSnapshot> Windows);
 internal sealed class WorkspaceState
 {
@@ -82,7 +82,7 @@ internal sealed class WorkspaceState
             ValidatePreset(Draft.Preset,ids);
         }
         Require(ActivePreset is null?ActiveRevision is null:Presets.Any(p=>p.Id==ActivePreset)&&ActiveRevision is >=0,"Invalid active preset.");
-        if(Undo is not null)Require(Undo.Windows is not null&&Undo.Windows.Count<=10000&&Undo.Windows.All(w=>w is not null&&Identity.TryParse(w.Binding,out _)&&ValidId(w.MonitorId)&&w.Bounds.Valid&&!(w.Minimized&&w.Maximized))&&Unique(Undo.Windows.Select(w=>w.Binding)),"Invalid undo snapshot.");
+        if(Undo is not null)Require(Undo.Windows is not null&&Undo.Windows.Count<=10000&&Undo.Windows.All(w=>w is not null&&Identity.TryParse(w.Binding,out _)&&(w.PreviousBinding is null||Identity.TryParse(w.PreviousBinding,out _))&&ValidId(w.MonitorId)&&w.Bounds.Valid&&!(w.Minimized&&w.Maximized))&&Unique(Undo.Windows.Select(w=>w.Binding)),"Invalid undo snapshot.");
     }
     public static void ValidatePreset(WorkspacePreset preset,IReadOnlySet<Guid> profiles)
     {

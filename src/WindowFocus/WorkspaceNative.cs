@@ -1,0 +1,152 @@
+using System.IO;
+
+namespace WindowFocus;
+
+internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,IReadOnlyList<DisplayReference> expected) : IWorkspacePlacement
+{
+    internal static IReadOnlyList<DisplayReference> Displays(IReadOnlyList<Monitor> monitors,Profiles profiles) =>
+        monitors.Where(m=>m.StableId is not null).Select(m=>new DisplayReference(m.StableId!,profiles.MonitorName(m),m.Bounds,m.Work,m.Primary)).ToArray();
+
+    private nint Require(Identity key)
+    {
+        if(key.Marker<=0||!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window is no longer available.");
+        if(desktops.Identify(key.Handle).Current!=true)throw new InvalidOperationException("The window is not on the verified current desktop.");
+        if(!Native.IsWindowVisible(key.Handle))throw new InvalidOperationException("The window is no longer visible.");
+        string cls=Native.Class(key.Handle);
+        var ex=Native.GetWindowLongPtr(key.Handle,-20).ToInt64();
+        if(cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
+            (ex&0x08000000)!=0 || ((ex&0x40000)==0&&((ex&0x80)!=0||Native.GetWindow(key.Handle,4)!=0)))
+            throw new InvalidOperationException("The selected window is no longer eligible.");
+        using var process=System.Diagnostics.Process.GetProcessById((int)key.Pid);
+        string? path=null;
+        try{path=process.MainModule?.FileName;}catch(System.ComponentModel.Win32Exception){}
+        if(WorkspaceMatching.IsIgnored(profiles.IgnoreRules,key,path??process.ProcessName,cls,Native.Title(key.Handle)))
+            throw new InvalidOperationException("The selected window is ignored.");
+        if(!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window changed.");
+        return key.Handle;
+    }
+    private Monitor RequireMonitor(string id)
+    {
+        var current=WindowRegistry.Monitors();
+        var live=current.FirstOrDefault(m=>m.StableId==id);
+        var original=expected.SingleOrDefault(m=>m.Id==id);
+        if(live is null||original is null||live.Work!=original.Work||live.Bounds!=original.Bounds)
+            throw new InvalidOperationException("Display topology changed. Refresh and retry.");
+        return live;
+    }
+    private static Identity Parse(string value)=>Identity.TryParse(value,out var key)&&key is not null?key:
+        throw new InvalidDataException("Invalid snapshot window identity.");
+    private static string? Previous(nint handle)
+    {
+        var h=Native.GetWindow(handle,3);
+        var key=h==0?null:WindowIdentity.TryGet(h);
+        return key is {Marker:>0}?key.RecordKey:null;
+    }
+    public PlacementSnapshot Capture(LayoutPlacement placement)
+    {
+        RequireMonitor(placement.MonitorId);
+        var h=Require(placement.Key);
+        PlacementSnapshot? snapshot=null;
+        Native.InPhysicalPixels(()=>{
+            bool minimized=Native.IsIconic(h),maximized=!minimized&&Native.IsZoomed(h);
+            var source=WindowRegistry.Monitors().FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
+            if(source?.StableId is not { } id)throw new InvalidOperationException("The original monitor has no verified identity.");
+            RequireMonitor(id);
+            var bounds=Native.NormalBounds(h);
+            if(!bounds.Valid)throw new InvalidOperationException("Original window placement is unavailable.");
+            int z=0;var cursor=h;
+            while(z<10000&&(cursor=Native.GetWindow(cursor,3))!=0)z++;
+            snapshot=new(placement.Key.RecordKey,id,bounds,minimized,maximized,z,(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,Previous(h));
+        });
+        return snapshot??throw new InvalidOperationException("Original placement unavailable.");
+    }
+    public void Move(LayoutPlacement placement)
+    {
+        RequireMonitor(placement.MonitorId);
+        if(placement.Minimize){Show(placement.Key,7,()=>Native.IsIconic(placement.Key.Handle));return;}
+        Position(placement.Key,placement.MonitorId,placement.Target,placement.Raise);
+    }
+    private void Show(Identity key,int command,Func<bool> success)
+    {
+        if(success())return;
+        var h=Require(key);
+        Native.ShowWindowAsync(h,command);
+        Wait(key,success,"The application refused the requested show state.");
+    }
+    private void Wait(Identity key,Func<bool> success,string error)
+    {
+        for(int i=0;i<24;i++)
+        {
+            if(!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The window closed or changed during the operation.");
+            if(success())return;
+            Thread.Sleep(25);
+        }
+        throw new InvalidOperationException(error);
+    }
+    private void Position(Identity key,string monitorId,Area target,bool raise)
+    {
+        Native.InPhysicalPixels(()=>{
+            var monitor=RequireMonitor(monitorId);
+            var h=Require(key);
+            if(!target.Valid||target.Intersect(monitor.Work)!=target)throw new InvalidOperationException("The target is outside the verified work area.");
+            if(Native.IsIconic(h)||Native.IsZoomed(h))
+                Show(key,4,()=>!Native.IsIconic(h)&&!Native.IsZoomed(h));
+            RequireMonitor(monitorId);Require(key);
+            Native.Require(Native.SetWindowPos(h,0,target.Left,target.Top,target.Width,target.Height,
+                Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|(raise?0u:Native.NoZOrder)),"Unable to position workspace window.");
+            Wait(key,()=>Geometry.PlacementMatches(Native.Bounds(h),target)&&Native.MonitorFromWindow(h,2)==monitor.Handle,
+                "The application did not accept the requested placement.");
+            RequireMonitor(monitorId);Require(key);
+        });
+    }
+    public bool Changed(PlacementSnapshot before)
+    {
+        var key=Parse(before.Binding);
+        if(!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The original window no longer exists.");
+        bool changed=false;
+        Native.InPhysicalPixels(()=>{
+            var h=Require(key);
+            changed=Native.NormalBounds(h)!=before.Bounds||Native.IsIconic(h)!=before.Minimized||
+                (!Native.IsIconic(h)&&Native.IsZoomed(h))!=before.Maximized||Previous(h)!=before.PreviousBinding;
+        });
+        return changed;
+    }
+    public void Restore(PlacementSnapshot before)
+    {
+        var key=Parse(before.Binding);
+        var monitor=RequireMonitor(before.MonitorId);
+        var h=Require(key);
+        if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=before.Topmost)
+            throw new InvalidOperationException("Always-on-top state changed since the layout was applied.");
+        if(before.Bounds.Intersect(monitor.Work)!=before.Bounds)
+            throw new InvalidOperationException("Original placement is outside the current work area; manual restore required.");
+        Position(key,before.MonitorId,before.Bounds,false);
+        if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
+        if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
+        if(before.PreviousBinding is { } previous)
+        {
+            var other=Parse(previous);
+            if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)
+            {
+                Require(key);
+                Native.Require(Native.SetWindowPos(h,other.Handle,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to restore stack order.");
+                Wait(key,()=>Native.GetWindow(h,3)==other.Handle,"Original stack order was not restored.");
+            }
+        }
+    }
+    public void Raise(Identity key)
+    {
+        var h=Require(key);
+        if(Native.IsIconic(h))Show(key,4,()=>!Native.IsIconic(h));
+        Require(key);
+        Native.Require(Native.SetWindowPos(h,0,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to raise stack member.");
+    }
+    public void Focus(Identity key)
+    {
+        var h=Require(key);
+        if(Native.IsIconic(h))Show(key,4,()=>!Native.IsIconic(h));
+        Require(key);
+        Native.SetForegroundWindow(h);
+        Wait(key,()=>Native.GetForegroundWindow()==h,"Windows refused foreground activation.");
+    }
+}

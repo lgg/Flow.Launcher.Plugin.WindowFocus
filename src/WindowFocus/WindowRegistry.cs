@@ -24,9 +24,9 @@ internal sealed class WindowRegistry
             }
         });
         var identities=raw.ToDictionary(x=>x.H,x=>Native.DisplayInterface(x.I.Device));
-        var ambiguous=identities.Values.Where(id=>id is not null).GroupBy(id=>id,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ambiguous=identities.Values.OfType<string>().GroupBy(id=>id,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return raw.OrderByDescending(x=>(x.I.Flags&1)!=0).ThenBy(x=>x.I.Bounds.Left).ThenBy(x=>x.I.Bounds.Top)
-            .Select((x,i)=>new Monitor(x.H,x.I.Device,i+1,x.I.Bounds.Area,x.I.Work.Area,(x.I.Flags&1)!=0,ambiguous.Contains(identities[x.H])?null:identities[x.H])).ToArray();
+            .Select((x,i)=>new Monitor(x.H,x.I.Device,i+1,x.I.Bounds.Area,x.I.Work.Area,(x.I.Flags&1)!=0,identities[x.H] is { } id && !ambiguous.Contains(id)?id:null)).ToArray();
     }
     public static Monitor CurrentMonitor()
     {

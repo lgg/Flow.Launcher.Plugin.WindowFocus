@@ -118,6 +118,10 @@ internal static class Native
     internal static Area Bounds(nint h)
     {
         if (!IsIconic(h)) return GetWindowRect(h,out var r)?r.Area:default;
+        return NormalBounds(h);
+    }
+    internal static Area NormalBounds(nint h)
+    {
         var p=new Placement{Length=Marshal.SizeOf<Placement>()};
         if(!GetWindowPlacement(h,ref p)) return default;
         var mi=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>(),Device=""};

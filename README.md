@@ -58,7 +58,7 @@ Press **Enter** to focus a window. Open its context menu to rename it, manage fa
 
 Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry or browser extension; administrator rights are not required.
 
-Window discovery and native actions run outside Flow Launcher's UI thread. Windows may restrict protected windows, foreground activation, previews or virtual desktop operations. New-window support depends on the application.
+Window discovery and native actions run outside Flow Launcher's UI thread. Windows may restrict protected windows, foreground activation, previews or virtual desktop operations. Applications can also reject window placement requests. New-window support depends on the application.
 
 ## Development
 

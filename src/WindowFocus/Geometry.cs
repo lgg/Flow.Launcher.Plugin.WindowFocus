@@ -30,6 +30,13 @@ internal static class Geometry
         return new(x,y,x+w,y+h);
     }
 
+    public static bool PlacementMatches(Area actual,Area requested)
+    {
+        return actual.Valid && requested.Valid &&
+            Math.Abs((long)actual.Left-requested.Left)<=8 && Math.Abs((long)actual.Top-requested.Top)<=8 &&
+            Math.Abs((long)actual.Width-requested.Width)<=16 && Math.Abs((long)actual.Height-requested.Height)<=16;
+    }
+
     public static bool IsCentered(Area window,Area work,int tolerance)
     {
         if(!window.Valid || !work.Valid)return false;

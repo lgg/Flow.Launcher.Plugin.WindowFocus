@@ -49,6 +49,11 @@ Assert(identity.RecordKey!=(identity with{Marker=891}).RecordKey,"Reused handle 
 Assert(!Identity.TryParse("0:22:33:4567:890",out _),"Reject null window handle");
 Assert(!Identity.TryParse("4D2:22:33:4567:0",out _),"Reject zero marker");
 Assert(!Identity.TryParse("not-an-identity",out _),"Reject malformed identity");
+Assert(Geometry.PlacementMatches(new(-1460,120,-460,920),new(-1460,120,-460,920)),"Exact requested placement");
+Assert(Geometry.PlacementMatches(new(-1455,125,-447,925),new(-1460,120,-460,920)),"Placement tolerates DPI rounding");
+Assert(!Geometry.PlacementMatches(new(-1800,100,-800,900),new(-1460,120,-460,920)),"Visible window at wrong position is not a successful move");
+Assert(!Geometry.PlacementMatches(new(-1460,120,-260,920),new(-1460,120,-460,920)),"Requested size change must be verified");
+Assert(!Geometry.PlacementMatches(default,new(-1460,120,-460,920)),"Unknown placement is not a successful move");
 NativeIdentityTests.Run(Assert);
 StaWorkerTests.Run(Assert);
 Console.WriteLine("All Window Focus tests passed.");

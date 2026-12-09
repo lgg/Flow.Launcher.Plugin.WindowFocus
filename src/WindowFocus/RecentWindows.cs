@@ -55,6 +55,8 @@ internal sealed class RecentWindows : IDisposable
         }
     }
 
+    public int HookCount => hooks.Count;
+
     public bool IsRecent(Identity k)
     {
         lock (gate) return history.Take(5).Contains(k);

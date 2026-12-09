@@ -10,6 +10,7 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Four displays with different DPI and negative coordinates | Monitor numbering and filtering correct; moves and recovery use visible work areas |
 | Disconnect a display with a window outside visible work area | Only off-screen windows appear under lost; recovery does not move healthy windows |
 | Minimized and maximized windows | Focus restores minimized; transfer preserves maximized state where supported |
+| Window refuses a requested move | Report the placement failure; restore its prior minimized/maximized state where possible |
 | Two virtual desktops | Focus changes desktop without moving the window; bring here changes desktop explicitly; move to desktop does not switch the active desktop |
 | Elevated window | Marker/activation failure is surfaced; no elevation prompt or unsafe automatic reassignment |
 | Close action | Confirmation before WM_CLOSE; unsaved document prompts remain under application control |

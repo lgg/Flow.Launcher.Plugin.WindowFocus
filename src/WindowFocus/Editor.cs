@@ -26,12 +26,6 @@ internal static class Editor
         save.Click+=(_,_)=>dialog.DialogResult=true;
         buttons.Children.Add(cancel);buttons.Children.Add(save);panel.Children.Add(buttons);
         dialog.Content=panel;
-        var owner=Application.Current?.MainWindow;
-        if(owner is {IsVisible:true})
-        {
-            dialog.Owner=owner;
-            dialog.WindowStartupLocation=WindowStartupLocation.CenterOwner;
-        }
         dialog.ContentRendered+=(_,_)=>{
             if(boxes.Count==0)return;
             Keyboard.Focus(boxes[0]);

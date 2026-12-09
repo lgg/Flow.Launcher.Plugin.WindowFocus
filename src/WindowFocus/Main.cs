@@ -211,6 +211,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             }
             if(rename)
             {
+                token.ThrowIfCancellationRequested();
                 var preferred=recent.PreferredRename(list.Select(r=>r.ContextData).OfType<OpenWindow>(),renameMonitor);
                 foreach(var result in list)
                 {

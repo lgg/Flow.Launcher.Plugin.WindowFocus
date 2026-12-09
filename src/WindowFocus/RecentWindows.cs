@@ -32,8 +32,13 @@ internal sealed class RecentWindows : IDisposable
     public nint RenameMonitor()
     {
         var foreground=Native.GetForegroundWindow();
-        Record(foreground);
         var monitor=Native.MonitorFromWindow(foreground,0);
+        if(foreground!=0)
+        {
+            uint thread=Native.GetWindowThreadProcessId(foreground,out uint pid);
+            if(thread!=0 && pid!=0 && pid!=Environment.ProcessId)
+                history.Record(new(foreground,pid,thread),monitor);
+        }
         if(monitor==0 && Native.GetCursorPos(out var cursor))
             monitor=Native.MonitorFromPoint(cursor,2);
         return monitor;

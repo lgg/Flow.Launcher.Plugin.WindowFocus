@@ -45,7 +45,13 @@ internal sealed class FocusHistory
 
     public IEnumerable<FocusKey> MostRecent() => entries.Select(x=>x.Key);
 
-    public bool IsRecent(FocusKey key) => entries.Take(5).Any(x=>x.Key==key);
+    public bool IsRecent(FocusKey key)
+    {
+        int remaining=5;
+        for(var node=entries.First;node is not null && remaining-->0;node=node.Next)
+            if(node.Value.Key==key)return true;
+        return false;
+    }
 
     public void Clear() => entries.Clear();
 }

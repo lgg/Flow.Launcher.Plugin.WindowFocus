@@ -20,7 +20,7 @@ internal static class PreviewWindow
     [DllImport("dwmapi.dll")] private static extern int DwmUnregisterThumbnail(nint thumbnail);
     [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(nint thumbnail,out Size size);
     [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(nint thumbnail,ref ThumbnailProperties properties);
-    public static void ShowPreview(OpenWindow window)
+    public static void ShowPreview(OpenWindow window,bool dark)
     {
         var dialog=new Window{Title=window.Title,Width=760,Height=480,MinWidth=300,MinHeight=200,WindowStartupLocation=WindowStartupLocation.CenterScreen,ShowInTaskbar=false,Topmost=true};
         var fallback=new TextBlock{Text="Live preview is unavailable for this window. Press Esc to close.",TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(20)};
@@ -62,6 +62,7 @@ internal static class PreviewWindow
         timer.Tick+=(_,_)=>Update();
         dialog.Loaded+=(_,_)=>timer.Start();
         dialog.Closed+=(_,_)=>{timer.Stop();ReleaseThumbnail();};
+        DialogTheme.Apply(dialog,dark);
         dialog.ShowDialog();
     }
 }

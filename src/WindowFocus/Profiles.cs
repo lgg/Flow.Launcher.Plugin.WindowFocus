@@ -12,6 +12,7 @@ internal sealed class UserSettings
     public bool PreferNamed {get;set;}=true;
     public bool CurrentOnly {get;set;}
     public bool AdvancedDesktopActions {get;set;}
+    public bool UseDialogEditor {get;set;}
 }
 internal sealed class Profiles
 {
@@ -53,6 +54,11 @@ internal sealed class Profiles
     }
     public bool PreferNamed => Volatile.Read(ref state).PreferNamed;
     public bool CurrentOnly => Volatile.Read(ref state).CurrentOnly;
+    public bool UseDialogEditor => Volatile.Read(ref state).UseDialogEditor;
+    public void SetDialogEditor(bool enabled)
+    {
+        lock(gate){var next=Clone();next.UseDialogEditor=enabled;Commit(next);}
+    }
     public bool AdvancedDesktopActions => Volatile.Read(ref state).AdvancedDesktopActions;
     public void SetAdvancedDesktopActions(bool enabled)
     {
@@ -103,7 +109,7 @@ internal sealed class Profiles
             Commit(next);
         }
     }
-    private UserSettings Clone()=>new(){Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions};
+    private UserSettings Clone()=>new(){Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions,UseDialogEditor=state.UseDialogEditor};
     private void Commit(UserSettings next)
     {
         foreach(var key in next.Profiles.Keys.ToArray())

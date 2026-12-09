@@ -203,6 +203,7 @@ internal sealed partial class WorkspaceWindow : Window
         var wa=new WrapPanel();left.Children.Add(wa);
         Add(wa,"Rename",RenameSelected);Add(wa,"Focus",FocusSelected);Add(wa,"Assign to zone",AssignSelected);Add(wa,"Bind / rebind",BindSelected);
         Add(wa,"Unbind",UnbindSelected);Add(wa,"Delete profile",DeleteProfile);Add(wa,"Ignore",IgnoreSelected);Add(wa,"Review visible",Acknowledge);
+        if(inventoryFilter=="Inbox")Add(wa,"Approve late window",ApproveLate);
         if(inventoryFilter=="Ignored")RenderRules(left);
         RenderInventory();RenderMap();RenderProperties();
         var active=data.State.Presets.FirstOrDefault(p=>p.Id==data.State.ActivePreset);
@@ -214,14 +215,16 @@ internal sealed partial class WorkspaceWindow : Window
         if(closed)return;
         var old=(windows.SelectedItem as ListBoxItem)?.Tag as InventoryRow;
         windows.Items.Clear();var rows=new List<InventoryRow>();var matches=data.Matches();
+        var late=WorkspaceService.Suggestions(data).Select(s=>s.Key.RecordKey).ToHashSet();
         foreach(var w in data.Windows)
         {
             var profile=data.Profile(w);
             bool ignored=data.Ignored(w),named=profile is {Details.Alias.Length:>0},assigned=profile is not null&&data.Assigned(profile.Id);
             var states=new List<string>{named?"Named":"Unnamed",assigned?"Assigned":"Unassigned"};
+            if(late.Contains(w.Key.RecordKey))states.Add("Late window suggestion");
             if(data.New(w))states.Add("New");if(w.Key.Started<=0)states.Add("Restricted");if(ignored)states.Add("Ignored");
             if(w.CurrentDesktop!=true)states.Add("Other / unknown desktop");
-            bool show=inventoryFilter switch{"Ignored"=>ignored,"Inbox"=>!ignored&&(data.New(w)||!named),"Named"=>!ignored&&named,
+            bool show=inventoryFilter switch{"Ignored"=>ignored,"Inbox"=>!ignored&&(data.New(w)||!named||late.Contains(w.Key.RecordKey)),"Named"=>!ignored&&named,
                 "Unnamed"=>!ignored&&!named,"New"=>!ignored&&data.New(w),"Assigned"=>!ignored&&assigned,"Unassigned"=>!ignored&&!assigned,
                 "Restricted"=>!ignored&&w.Key.Started<=0,"Unavailable" or "Needs matching"=>false,_=>!ignored};
             if(!show)continue;

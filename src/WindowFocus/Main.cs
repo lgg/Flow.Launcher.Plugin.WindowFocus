@@ -76,6 +76,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private WindowActions actions=null!;
     private WorkspaceService workspace=null!;
     private WorkspaceWindow? workspaceWindow;
+    private LateWatcher lateWatcher=null!;
     private PluginInitContext context=null!;
     private Dispatcher dispatcher=null!;
     private RecentWindows recent=null!;
@@ -103,6 +104,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 workspace=new WorkspaceService(profiles,desktops,()=>{Snapshot(true);return (inventory,monitors);});
                 desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;
                 recent=new RecentWindows();
+                lateWatcher=new LateWatcher(profiles,workspace,worker,Notify);
+                lateWatcher.Sync();
             }).ConfigureAwait(false);
             context.API.VisibilityChanged+=OnLauncherVisibilityChanged;
             visibilitySubscribed=true;
@@ -111,7 +114,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }
         catch
         {
-            worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
+            worker.Stop(()=>{try{lateWatcher?.Dispose();recent?.Dispose();}finally{desktops.Dispose();}});
             throw;
         }
     }
@@ -201,6 +204,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             bool hide=await operation().ConfigureAwait(false);
             Invalidate();
+            if(!disposed)await worker.RunAsync(()=>lateWatcher.Sync()).ConfigureAwait(false);
             return hide && !disposed;
         }
         catch(ObjectDisposedException) when(disposed) { return false; }
@@ -406,11 +410,22 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             current.Activate();
             return current;
         }).ConfigureAwait(false);
-        await (await OnUiAsync(()=>editor.Reopen(section,presetId,window)).ConfigureAwait(false)).ConfigureAwait(false);
-        if(capture)await (await OnUiAsync(editor.CaptureFromFlow).ConfigureAwait(false)).ConfigureAwait(false);
+        await (await OnUiAsync<Task>(()=>editor.Reopen(section,presetId,window)).ConfigureAwait(false)).ConfigureAwait(false);
+        if(capture)await (await OnUiAsync<Task>(editor.CaptureFromFlow).ConfigureAwait(false)).ConfigureAwait(false);
         return true;
     }
-    private void WorkspaceChanged(){RefreshResults();}
+    private void WorkspaceChanged()
+    {
+        RefreshResults();
+        _=SyncLateAsync();
+    }
+    private async Task SyncLateAsync()
+    {
+        try{if(!disposed)await worker.RunAsync(()=>lateWatcher.Sync()).ConfigureAwait(false);}
+        catch(ObjectDisposedException) when(disposed){}
+        catch(OperationCanceledException) when(disposed){}
+        catch(Exception ex){Notify("Could not update late-window policy ("+ex.GetType().Name+").");}
+    }
     private async Task<bool> ApplyWorkspaceAsync(Guid id,long revision)
     {
         var report=await worker.RunAsync(()=>workspace.Apply(id,revision,CancellationToken.None)).ConfigureAwait(false);
@@ -676,7 +691,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var text=await worker.RunAsync(()=>{
             var (windows,ds)=Snapshot(true);
             var displays=Volatile.Read(ref monitors);
-            return $"Windows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
+            return $"Windows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2 · late: {lateWatcher.HookCount}\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
         await OnUiAsync(()=>{DialogTheme.Message("Window Focus diagnostics",text,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
@@ -791,7 +806,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }
         if(worker is not null)
         {
-            worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
+            worker.Stop(()=>{try{lateWatcher?.Dispose();recent?.Dispose();}finally{desktops.Dispose();}});
             _=worker.Completion.ContinueWith(t=>context.API.LogException(nameof(Main),"Native worker shutdown failed",t.Exception!.GetBaseException()),CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
         }
     }

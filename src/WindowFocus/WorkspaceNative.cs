@@ -135,6 +135,15 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
             }
         }
     }
+    public void Below(Identity key,Identity active)
+    {
+        var h=Require(key);var after=Require(active);
+        if(h==after)throw new InvalidOperationException("Cannot order a window beneath itself.");
+        bool top=(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,other=(Native.GetWindowLongPtr(after,-20).ToInt64()&8)!=0;
+        if(top!=other)throw new InvalidOperationException("Mixed always-on-top stack cannot be reordered safely.");
+        Native.Require(Native.SetWindowPos(h,after,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to order late stack member.");
+        Wait(key,()=>Native.GetWindow(h,3)==after,"The late window could not be placed beneath the active member.");
+    }
     public void Raise(Identity key)
     {
         var h=Require(key);

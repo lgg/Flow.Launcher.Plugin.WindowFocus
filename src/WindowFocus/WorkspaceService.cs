@@ -13,7 +13,7 @@ internal sealed record WorkspaceInventory(WorkspaceState State,IReadOnlyList<Ope
         .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
 }
 internal sealed record PresetBundle(int Schema,WorkspacePreset Preset,List<DurableProfile> Profiles,List<DisplayReference> Displays);
-internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops,Func<(IReadOnlyList<OpenWindow> Windows,IReadOnlyList<Monitor> Monitors)> refresh)
+internal sealed partial class WorkspaceService(Profiles profiles,DesktopService desktops,Func<(IReadOnlyList<OpenWindow> Windows,IReadOnlyList<Monitor> Monitors)> refresh)
 {
     public WorkspaceInventory Read()
     {

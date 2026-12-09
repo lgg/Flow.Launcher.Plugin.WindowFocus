@@ -299,6 +299,16 @@ internal sealed partial class WorkspaceWindow
         }
         await worker.RunAsync(()=>service.Ignore(live,kinds[index],pattern),Token);changed();await Refresh();
     }
+    private async Task ApproveLate()
+    {
+        var live=Row().Live??throw new InvalidOperationException("Select a live window.");
+        var suggestion=WorkspaceService.Suggestions(data).FirstOrDefault(s=>s.Key==live.Key)
+            ??throw new InvalidOperationException("This window has no pending layout suggestion.");
+        if(!DialogTheme.Message("Approve late window","Place the selected window into the already applied preset without activating it?",dark,true))return;
+        var report=await worker.RunAsync(()=>service.ApplyLate(suggestion,true),Token);
+        changed();await Refresh();
+        if(!closed)DialogTheme.Message("Late window",Report(report),dark);
+    }
     private async Task Acknowledge()
     {
         var keys=windows.Items.OfType<ListBoxItem>().Select(i=>i.Tag).OfType<InventoryRow>().Where(row=>row.Live is not null).Select(row=>row.Live!.Key).ToArray();

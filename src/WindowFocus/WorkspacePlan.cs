@@ -106,13 +106,17 @@ internal static class WorkspaceExecution
         var results=plan.Skipped.Select(s=>new PlacementResult(s.ProfileId,"Skipped",s.Reason)).ToList();
         var undo=new List<PlacementSnapshot>();
         if(token.IsCancellationRequested)return new(results,true);
-        persistUndo(undo);
+        var originals=new List<(LayoutPlacement Placement,PlacementSnapshot Before)>();
         foreach(var placement in plan.Placements)
         {
             if(token.IsCancellationRequested)return new(results,true);
-            PlacementSnapshot before;
-            try{before=native.Capture(placement);}
-            catch(Exception ex) when(IsExpected(ex)){results.Add(new(placement.ProfileId,"Failed",ex.Message));continue;}
+            try{originals.Add((placement,native.Capture(placement)));}
+            catch(Exception ex) when(IsExpected(ex)){results.Add(new(placement.ProfileId,"Failed",ex.Message));}
+        }
+        persistUndo(undo);
+        foreach(var (placement,before) in originals)
+        {
+            if(token.IsCancellationRequested)return new(results,true);
             // Write-ahead snapshot: recovery remains possible if the process exits during native placement.
             undo.Add(before);
             persistUndo(undo);

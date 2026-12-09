@@ -56,7 +56,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
             if(!bounds.Valid)throw new InvalidOperationException("Original window placement is unavailable.");
             int z=0;var cursor=h;
             while(z<10000&&(cursor=Native.GetWindow(cursor,3))!=0)z++;
-            snapshot=new(placement.Key.RecordKey,id,bounds,minimized,maximized,z,(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,Previous(h));
+            snapshot=new(placement.Key.RecordKey,id,bounds,minimized,maximized,z,(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,Previous(h),source.Work);
         });
         return snapshot??throw new InvalidOperationException("Original placement unavailable.");
     }
@@ -115,6 +115,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     {
         var key=Parse(before.Binding);
         var monitor=RequireMonitor(before.MonitorId);
+        if(before.OriginalWork.Valid&&before.OriginalWork!=monitor.Work)throw new InvalidOperationException("Original monitor work area changed.");
         var h=Require(key);
         if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=before.Topmost)
             throw new InvalidOperationException("Always-on-top state changed since the layout was applied.");

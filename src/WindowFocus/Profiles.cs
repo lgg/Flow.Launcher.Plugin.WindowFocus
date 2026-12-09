@@ -111,6 +111,10 @@ internal sealed class Profiles
     {
         lock(gate){var next=Clone();next.PreferNamed=prefer;next.CurrentOnly=currentOnly;Commit(next);}
     }
+    public void RequireExternalPath(string destination)
+    {
+        if(string.Equals(Path.GetFullPath(destination),path,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Choose a separate file from the active settings.");
+    }
     public void Export(string destination)
     {
         lock(gate)
@@ -151,14 +155,15 @@ internal sealed class Profiles
             var workspace=next.Workspace??=new WorkspaceState();
             edit(workspace);
             workspace.Validate();
-            next.Profiles=workspace.Profiles.Where(p=>p.Binding is not null && p.Details!=new Profile())
+            bool changed=state.Workspace is null||!state.Workspace.Profiles.SequenceEqual(workspace.Profiles);
+            if(changed)next.Profiles=workspace.Profiles.Where(p=>p.Binding is not null && p.Details!=new Profile())
                 .ToDictionary(p=>p.Binding!,p=>p.Details);
-            Commit(next);
+            Commit(next,changed);
         }
     }
-    private void Commit(UserSettings next)
+    private void Commit(UserSettings next,bool prune=true)
     {
-        foreach(var key in next.Profiles.Keys.ToArray())
+        if(prune)foreach(var key in next.Profiles.Keys.ToArray())
         {
             if(!Identity.TryParse(key,out var identity) || identity is null || !WindowIdentity.IsAlive(identity)) next.Profiles.Remove(key);
         }

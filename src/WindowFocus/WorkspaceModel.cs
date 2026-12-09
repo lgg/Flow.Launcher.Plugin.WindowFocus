@@ -41,7 +41,7 @@ internal sealed record WorkspacePreset(Guid Id,string Name,long Revision,List<Mo
     OutsidePolicy Outside=OutsidePolicy.Keep,string? OutsideMonitor=null,MissingMonitorPolicy Missing=MissingMonitorPolicy.Skip,
     LatePolicy Late=LatePolicy.Manual,int Gap=0,bool Undo=true,Guid? Focus=null);
 internal sealed record WorkspaceDraft(WorkspacePreset Preset,long BaseRevision);
-internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bounds,bool Minimized,bool Maximized,int ZOrder,bool Topmost=false,string? PreviousBinding=null);
+internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bounds,bool Minimized,bool Maximized,int ZOrder,bool Topmost=false,string? PreviousBinding=null,Area OriginalWork=default);
 internal sealed record WorkspaceUndo(DateTimeOffset Created,List<PlacementSnapshot> Windows);
 internal sealed class WorkspaceState
 {
@@ -55,6 +55,8 @@ internal sealed class WorkspaceState
     public long? ActiveRevision {get;set;}
     public bool Partial {get;set;}
     public WorkspaceUndo? Undo {get;set;}
+    public List<string> LateHandled {get;set;}=new();
+    public Dictionary<Guid,Guid> SessionStacks {get;set;}=new();
     public List<string> Acknowledged {get;set;}=new();
 
     private static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool condition,string message)
@@ -66,13 +68,14 @@ internal sealed class WorkspaceState
     public void Validate()
     {
         Require(Schema==1,"Unsupported workspace schema.");
-        Require(Profiles is not null && Displays is not null && IgnoreRules is not null && Presets is not null && Acknowledged is not null,"Missing workspace collections.");
-        Require(Profiles.Count<=10000 && Displays.Count<=128 && IgnoreRules.Count<=1024 && Presets.Count<=512 && Acknowledged.Count<=20000,"Workspace exceeds storage limits.");
+        Require(Profiles is not null && Displays is not null && IgnoreRules is not null && Presets is not null && Acknowledged is not null && LateHandled is not null && SessionStacks is not null,"Missing workspace collections.");
+        Require(Profiles.Count<=10000 && Displays.Count<=128 && IgnoreRules.Count<=1024 && Presets.Count<=512 && Acknowledged.Count<=20000 && LateHandled.Count<=10000 && SessionStacks.Count<=10000,"Workspace exceeds storage limits.");
         Require(Profiles.All(p=>p is not null && p.Id!=Guid.Empty && p.Details is not null && p.Details.Alias is not null && p.Details.Group is not null && p.Details.Alias.Length<=2048 && p.Details.Group.Length<=2048 && (p.Binding is null||Identity.TryParse(p.Binding,out _)) && (p.Application?.Length??0)<=2048 && (p.WindowClass?.Length??0)<=512),"Invalid window profile.");
         Require(Unique(Profiles.Select(p=>p.Id)) && Unique(Profiles.Where(p=>p.Binding is not null).Select(p=>p.Binding)),"Duplicate profile or binding.");
         Require(Displays.All(d=>d is not null && ValidId(d.Id)&&d.Name is not null&&d.Name.Length<=1024&&d.Bounds.Valid&&d.Work.Valid)&&Unique(Displays.Select(d=>d.Id)),"Invalid display references.");
         Require(IgnoreRules.All(r=>r is not null&&r.Id!=Guid.Empty&&Enum.IsDefined(r.Kind)&&ValidId(r.Pattern))&&Unique(IgnoreRules.Select(r=>r.Id)),"Invalid ignore rules.");
-        Require(Acknowledged.All(a=>Identity.TryParse(a,out _))&&Unique(Acknowledged),"Invalid Inbox acknowledgements.");
+        Require(Acknowledged.All(a=>Identity.TryParseObservation(a,out _))&&Unique(Acknowledged),"Invalid Inbox acknowledgements.");
+        Require(LateHandled.All(a=>Identity.TryParse(a,out _))&&Unique(LateHandled),"Invalid late-window state.");
         var ids=Profiles.Select(p=>p.Id).ToHashSet();
         Require(Presets.All(p=>p is not null)&&Unique(Presets.Select(p=>p.Id)),"Duplicate preset IDs.");
         foreach(var preset in Presets)ValidatePreset(preset,ids);
@@ -82,6 +85,7 @@ internal sealed class WorkspaceState
             ValidatePreset(Draft.Preset,ids);
         }
         Require(ActivePreset is null?ActiveRevision is null:Presets.Any(p=>p.Id==ActivePreset)&&ActiveRevision is >=0,"Invalid active preset.");
+        Require(SessionStacks.All(pair=>pair.Key!=Guid.Empty&&ids.Contains(pair.Value)),"Invalid stack session.");
         if(Undo is not null)Require(Undo.Windows is not null&&Undo.Windows.Count<=10000&&Undo.Windows.All(w=>w is not null&&Identity.TryParse(w.Binding,out _)&&(w.PreviousBinding is null||Identity.TryParse(w.PreviousBinding,out _))&&ValidId(w.MonitorId)&&w.Bounds.Valid&&!(w.Minimized&&w.Maximized))&&Unique(Undo.Windows.Select(w=>w.Binding)),"Invalid undo snapshot.");
     }
     public static void ValidatePreset(WorkspacePreset preset,IReadOnlySet<Guid> profiles)

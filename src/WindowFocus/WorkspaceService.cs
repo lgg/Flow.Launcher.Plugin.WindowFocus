@@ -1,0 +1,297 @@
+using System.IO;
+using System.Text.Json;
+
+namespace WindowFocus;
+
+internal sealed record WorkspaceInventory(WorkspaceState State,IReadOnlyList<OpenWindow> Windows,IReadOnlyList<DisplayReference> Displays)
+{
+    public bool Ignored(OpenWindow w)=>WorkspaceMatching.IsIgnored(State.IgnoreRules,w.Key,w.Path??w.App,w.WindowClass,w.Title);
+    public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:State.Profiles.FirstOrDefault(p=>p.Binding==w.Key.RecordKey);
+    public bool New(OpenWindow w)=>w.Key.Started>0&&!State.Acknowledged.Contains(w.Key.Observation.RecordKey);
+    public bool Assigned(Guid id)=>State.Presets.Any(p=>p.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)));
+    public IReadOnlyList<BindingResolution> Matches()=>WorkspaceMatching.Resolve(State.Profiles,Windows.Where(w=>!Ignored(w))
+        .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
+}
+internal sealed record PresetBundle(int Schema,WorkspacePreset Preset,List<DurableProfile> Profiles,List<DisplayReference> Displays);
+internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops,Func<(IReadOnlyList<OpenWindow> Windows,IReadOnlyList<Monitor> Monitors)> refresh)
+{
+    public WorkspaceInventory Read()
+    {
+        var live=refresh();
+        return new(profiles.ReadWorkspace(),live.Windows,WorkspaceNative.Displays(live.Monitors,profiles));
+    }
+    public WorkspaceState State()=>profiles.ReadWorkspace();
+    public static WorkspacePreset Empty(string name,IReadOnlyList<DisplayReference> displays)=>new(Guid.NewGuid(),name.Trim(),0,
+        displays.Select(d=>new MonitorLayout(d.Id,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1))).ToList());
+
+    public void Draft(WorkspacePreset preset,long baseRevision,IReadOnlyList<DisplayReference>? displays=null)
+    {
+        profiles.EditWorkspace(state=>{
+            var current=state.Presets.FirstOrDefault(p=>p.Id==preset.Id);
+            if(current is not null&&current.Revision!=baseRevision||current is null&&baseRevision!=0)
+                throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
+            if(displays is not null)RememberDisplays(state,displays);
+            state.Draft=new(preset,baseRevision);
+        });
+    }
+    private static void RememberDisplays(WorkspaceState state,IReadOnlyList<DisplayReference> displays)
+    {
+        foreach(var display in displays)
+        {
+            state.Displays.RemoveAll(d=>d.Id==display.Id);
+            state.Displays.Add(display);
+        }
+    }
+    public WorkspacePreset Save(WorkspaceDraft draft)
+    {
+        WorkspacePreset? saved=null;
+        profiles.EditWorkspace(state=>{
+            var current=state.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id);
+            if(current is not null&&current.Revision!=draft.BaseRevision||current is null&&draft.BaseRevision!=0)
+                throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
+            saved=draft.Preset with{Revision=checked((current?.Revision??0)+1),Name=draft.Preset.Name.Trim()};
+            state.Presets.RemoveAll(p=>p.Id==saved.Id);
+            state.Presets.Add(saved);
+            state.Draft=null;
+        });
+        return saved??throw new InvalidOperationException("Preset was not saved.");
+    }
+    public void Discard(Guid id)=>profiles.EditWorkspace(state=>{
+        if(state.Draft?.Preset.Id==id)state.Draft=null;
+    });
+    public void Delete(Guid id,long revision)
+    {
+        profiles.EditWorkspace(state=>{
+            var preset=RequirePreset(state,id,revision);
+            state.Presets.Remove(preset);
+            if(state.Draft?.Preset.Id==id)state.Draft=null;
+            if(state.ActivePreset==id)ClearActive(state);
+        });
+    }
+    private static void ClearActive(WorkspaceState state)
+    {
+        state.ActivePreset=null;state.ActiveRevision=null;state.Partial=false;state.SessionStacks.Clear();state.LateHandled.Clear();
+    }
+    private static WorkspacePreset RequirePreset(WorkspaceState state,Guid id,long revision)
+    {
+        return state.Presets.FirstOrDefault(p=>p.Id==id&&p.Revision==revision)??
+            throw new InvalidOperationException("The preset has changed or been deleted. Select it again.");
+    }
+    public WorkspacePreset Capture(string name)
+    {
+        var data=Read();
+        var layouts=new List<MonitorLayout>();
+        foreach(var display in data.Displays)
+        {
+            var zones=new List<Zone>();
+            foreach(var w in data.Windows.Where(w=>w.CurrentDesktop==true&&w.Monitor?.StableId==display.Id&&!data.Ignored(w)))
+            {
+                var profile=data.Profile(w);
+                if(profile is null||w.Key.Started<=0||!w.Bounds.Intersect(display.Work).Valid)continue;
+                var rect=NormalRect.Capture(w.Bounds,display.Work);
+                int index=zones.FindIndex(z=>z.Rect==rect);
+                if(index<0)zones.Add(new(Guid.NewGuid(),rect,new(){profile.Id},profile.Id));
+                else zones[index].Stack.Insert(0,profile.Id);
+            }
+            layouts.Add(new(display.Id,LayoutMode.Freeform,1,1,zones));
+        }
+        var preset=new WorkspacePreset(Guid.NewGuid(),name.Trim(),0,layouts);
+        Draft(preset,0,data.Displays);
+        return preset;
+    }
+    public Guid Name(OpenWindow window,string alias,string group)
+    {
+        var live=Current(window);
+        var bound=WindowActions.Bind(live);
+        var data=profiles.ReadWorkspace();
+        var existing=data.Profiles.FirstOrDefault(p=>p.Binding==bound.Key.RecordKey);
+        Guid id=existing?.Id??Guid.NewGuid();
+        profiles.EditWorkspace(state=>{
+            int index=state.Profiles.FindIndex(p=>p.Id==id);
+            var details=new Profile(alias.Trim(),group.Trim(),existing?.Details.Favorite??false);
+            var profile=new DurableProfile(id,details,bound.Key.RecordKey,bound.Path??bound.App,bound.WindowClass);
+            if(index<0)state.Profiles.Add(profile);else state.Profiles[index]=profile;
+        });
+        return id;
+    }
+    public void RenameProfile(Guid id,string alias,string group)
+    {
+        profiles.EditWorkspace(state=>{
+            int i=state.Profiles.FindIndex(p=>p.Id==id);
+            if(i<0)throw new InvalidOperationException("Profile no longer exists.");
+            state.Profiles[i]=state.Profiles[i] with{Details=state.Profiles[i].Details with{Alias=alias.Trim(),Group=group.Trim()}};
+        });
+    }
+    public void Bind(Guid id,OpenWindow candidate)
+    {
+        var bound=WindowActions.Bind(Current(candidate));
+        profiles.EditWorkspace(state=>WorkspaceMatching.Bind(state,id,new(bound.Key,bound.Path??bound.App,bound.WindowClass)));
+    }
+    public void Unbind(Guid id)=>profiles.EditWorkspace(state=>WorkspaceMatching.Unbind(state,id));
+    public void DeleteProfile(Guid id)
+    {
+        profiles.EditWorkspace(state=>{
+            if(!state.Profiles.RemoveAll(p=>p.Id==id).Equals(1))throw new InvalidOperationException("Profile no longer exists.");
+            for(int i=0;i<state.Presets.Count;i++)
+            {
+                var preset=state.Presets[i];
+                if(preset.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)))
+                    state.Presets[i]=WorkspaceGeometry.Assign(preset,id,null) with{Revision=checked(preset.Revision+1)};
+            }
+            if(state.Draft is { } draft&&draft.Preset.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)))
+            {
+                var saved=state.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id);
+                state.Draft=new(WorkspaceGeometry.Assign(draft.Preset,id,null),saved?.Revision??0);
+            }
+            foreach(var key in state.SessionStacks.Where(pair=>pair.Value==id).Select(pair=>pair.Key).ToArray())state.SessionStacks.Remove(key);
+        });
+    }
+    public void Ignore(OpenWindow candidate,IgnoreKind kind,string? pattern=null)
+    {
+        var live=Current(candidate);
+        string value=kind switch{
+            IgnoreKind.LiveWindow=>WindowActions.Bind(live).Key.RecordKey,
+            IgnoreKind.Application=>live.Path??live.App,
+            IgnoreKind.Class=>live.WindowClass,
+            IgnoreKind.TitlePattern=>pattern??throw new InvalidOperationException("Enter a title pattern."),
+            _=>throw new InvalidOperationException("Invalid ignore rule.")
+        };
+        var rule=new IgnoreRule(Guid.NewGuid(),kind,value);
+        profiles.EditWorkspace(state=>state.IgnoreRules.Add(rule));
+    }
+    public void SetRule(IgnoreRule rule)=>profiles.EditWorkspace(state=>{
+        int index=state.IgnoreRules.FindIndex(r=>r.Id==rule.Id);
+        if(index<0)state.IgnoreRules.Add(rule);else state.IgnoreRules[index]=rule;
+    });
+    public void RemoveRule(Guid id)=>profiles.EditWorkspace(state=>state.IgnoreRules.RemoveAll(r=>r.Id==id));
+    public void Acknowledge(IEnumerable<Identity> keys)=>profiles.EditWorkspace(state=>{
+        var next=state.Acknowledged.Concat(keys.Where(k=>k.Started>0).Select(k=>k.Observation.RecordKey)).Distinct().TakeLast(20000).ToList();
+        state.Acknowledged=next;
+    });
+    private OpenWindow Current(OpenWindow candidate)
+    {
+        var data=Read();
+        var live=data.Windows.FirstOrDefault(w=>w.Key.SameWindow(candidate.Key)&&
+            (candidate.Key.Marker==0?w.Title==candidate.Title:w.Key.Marker==candidate.Key.Marker));
+        if(live is null||data.Ignored(live)||live.Key.Started<=0)
+            throw new InvalidOperationException("The selected window is unavailable, ignored or changed. Refresh.");
+        return live;
+    }
+    public void Focus(OpenWindow candidate)
+    {
+        var w=WindowActions.Bind(Current(candidate));
+        var data=Read();
+        new WorkspaceNative(desktops,profiles,data.Displays).Focus(w.Key);
+    }
+    private static LayoutWindow[] Live(WorkspaceInventory data)=>data.Windows.Select(w=>new LayoutWindow(w.Key,w.Monitor?.StableId,w.Bounds,
+        w.CurrentDesktop==true,data.Ignored(w),w.Key.Started<=0,w.Minimized,w.Maximized,w.Topmost)).ToArray();
+    public LayoutPlan Preview(Guid id,long revision)
+    {
+        var data=Read();
+        return WorkspacePlanner.Plan(data.State,RequirePreset(data.State,id,revision),data.Displays,Live(data));
+    }
+    public LayoutReport Apply(Guid id,long revision,CancellationToken token)
+    {
+        var data=Read();
+        var preset=RequirePreset(data.State,id,revision);
+        var plan=WorkspacePlanner.Plan(data.State,preset,data.Displays,Live(data));
+        var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
+        var created=DateTimeOffset.UtcNow;
+        if(token.IsCancellationRequested)return new(Array.Empty<PlacementResult>(),true);
+        profiles.EditWorkspace(state=>{
+            RequirePreset(state,id,revision);
+            ClearActive(state);
+            state.Undo=null;
+        });
+        void Persist(IReadOnlyList<PlacementSnapshot> snapshots)
+        {
+            if(preset.Undo)profiles.EditWorkspace(s=>s.Undo=snapshots.Count==0?null:new(created,snapshots.ToList()));
+        }
+        var report=WorkspaceExecution.Apply(plan,adapter,Persist,token);
+        var applied=report.Results.Where(r=>r.Status=="Applied").Select(r=>r.ProfileId).ToHashSet();
+        if(!report.Canceled&&preset.Focus is { } focus&&applied.Contains(focus))
+        {
+            try{adapter.Focus(plan.Placements.Single(p=>p.ProfileId==focus).Key);}
+            catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {report=new(report.Results.Append(new(focus,"Failed",ex.Message)).ToArray(),false);}
+        }
+        profiles.EditWorkspace(state=>{
+            state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;
+            state.LateHandled=plan.Placements.Where(p=>applied.Contains(p.ProfileId)).Select(p=>p.Key.RecordKey).Distinct().ToList();
+            state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Where(z=>z.Active.HasValue).ToDictionary(z=>z.Id,z=>z.Active!.Value);
+        });
+        return report;
+    }
+    public IReadOnlyList<string> Undo()
+    {
+        var data=Read();
+        if(data.State.Undo is not { } undo)return new[]{"No undo snapshot is available."};
+        if(DateTimeOffset.UtcNow-undo.Created>TimeSpan.FromHours(24)||undo.Created>DateTimeOffset.UtcNow)
+            throw new InvalidOperationException("Undo has expired.");
+        var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
+        profiles.EditWorkspace(ClearActive);
+        return WorkspaceExecution.Undo(undo.Windows,adapter,remaining=>profiles.EditWorkspace(s=>s.Undo=remaining.Count==0?null:undo with{Windows=remaining.ToList()}));
+    }
+    public Guid Stack(int direction,Identity? previous=null,Guid? selectedZone=null)
+    {
+        var data=Read();
+        var state=data.State;
+        if(state.ActivePreset is not { } id||state.ActiveRevision is not { } revision)throw new InvalidOperationException("Apply a preset first.");
+        var preset=RequirePreset(state,id,revision);
+        var zones=preset.Layouts.SelectMany(m=>m.Zones).Where(z=>z.Stack.Count>1).ToArray();
+        var previousId=previous is null?null:state.Profiles.FirstOrDefault(p=>p.Binding==previous.RecordKey)?.Id;
+        var zone=zones.FirstOrDefault(z=>z.Id==selectedZone||previousId.HasValue&&z.Stack.Contains(previousId.Value));
+        if(zone is null&&zones.Length==1)zone=zones[0];
+        if(zone is null)throw new InvalidOperationException("Select a window in a stack or choose a stack in Workspace.");
+        var available=zone.Stack.Where(profileId=>state.Profiles.FirstOrDefault(p=>p.Id==profileId) is {Binding:not null} profile &&
+            data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!data.Ignored(w))).ToArray();
+        if(available.Length<2)throw new InvalidOperationException("Fewer than two stack members are available.");
+        var active=state.SessionStacks.GetValueOrDefault(zone.Id,zone.Active??available[0]);
+        int index=Array.IndexOf(available,active);
+        var next=available[(Math.Max(index,0)+direction+available.Length)%available.Length];
+        var key=Identity.TryParse(state.Profiles.Single(p=>p.Id==next).Binding!,out var value)?value:null;
+        if(key is null)throw new InvalidOperationException("Window binding is invalid.");
+        var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
+        adapter.Raise(key);
+        profiles.EditWorkspace(s=>s.SessionStacks[zone.Id]=next);
+        return next;
+    }
+    public void Export(Guid id,long revision,string destination)
+    {
+        profiles.RequireExternalPath(destination);
+        var state=State();
+        var preset=RequirePreset(state,id,revision);
+        var ids=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
+        var bundle=new PresetBundle(1,preset,state.Profiles.Where(p=>ids.Contains(p.Id)).Select(p=>p with{Binding=null,Application=null,WindowClass=null}).ToList(),
+            state.Displays.Where(d=>preset.Layouts.Any(m=>m.MonitorId==d.Id)).ToList());
+        string target=Path.GetFullPath(destination),tmp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{File.WriteAllText(tmp,JsonSerializer.Serialize(bundle,new JsonSerializerOptions{WriteIndented=true}));File.Move(tmp,target,true);}
+        finally{if(File.Exists(tmp))File.Delete(tmp);}
+    }
+    public WorkspacePreset Import(string source)
+    {
+        profiles.RequireExternalPath(source);
+        if(new FileInfo(source).Length>16*1024*1024)throw new InvalidDataException("Preset file is too large.");
+        var bundle=JsonSerializer.Deserialize<PresetBundle>(File.ReadAllText(source))??throw new InvalidDataException("Empty preset file.");
+        if(bundle.Schema!=1||bundle.Preset is null||bundle.Profiles is null||bundle.Displays is null)throw new InvalidDataException("Invalid preset bundle.");
+        if(bundle.Profiles.Any(p=>p is null||p.Binding is not null||p.Application is not null||p.WindowClass is not null))throw new InvalidDataException("Portable preset must not contain live identities.");
+        var temporary=new WorkspaceState{Profiles=bundle.Profiles,Displays=bundle.Displays,Presets=new(){bundle.Preset}};
+        temporary.Validate();
+        WorkspacePreset? imported=null;
+        profiles.EditWorkspace(state=>{
+            var mapping=new Dictionary<Guid,Guid>();
+            foreach(var profile in bundle.Profiles)
+            {
+                var local=state.Profiles.FirstOrDefault(p=>p.Id==profile.Id);
+                var mapped=local is null?profile.Id:local.Details==profile.Details?local.Id:Guid.NewGuid();
+                mapping.Add(profile.Id,mapped);
+                if(local is null||mapped!=local.Id)state.Profiles.Add(profile with{Id=mapped});
+            }
+            foreach(var display in bundle.Displays.Where(d=>!state.Displays.Any(s=>s.Id==d.Id)))state.Displays.Add(display);
+            var layouts=bundle.Preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z with{Id=Guid.NewGuid(),Stack=z.Stack.Select(id=>mapping[id]).ToList(),Active=z.Active is { } a?mapping[a]:null}).ToList()}).ToList();
+            imported=bundle.Preset with{Id=Guid.NewGuid(),Revision=0,Layouts=layouts,Focus=bundle.Preset.Focus is { } focus?mapping[focus]:null};
+            state.Draft=new(imported,0);
+        });
+        return imported??throw new InvalidOperationException("Import failed.");
+    }
+}

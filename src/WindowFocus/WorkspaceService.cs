@@ -49,9 +49,10 @@ internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops
             var current=state.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id);
             if(current is not null&&current.Revision!=draft.BaseRevision||current is null&&draft.BaseRevision!=0)
                 throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
-            saved=draft.Preset with{Revision=checked((current?.Revision??0)+1),Name=draft.Preset.Name.Trim()};
+            var next=draft.Preset with{Revision=checked((current?.Revision??0)+1),Name=draft.Preset.Name.Trim()};
+            saved=next;
             state.Presets.RemoveAll(p=>p.Id==draft.Preset.Id);
-            state.Presets.Add(saved);
+            state.Presets.Add(next);
             state.Draft=null;
         });
         return saved??throw new InvalidOperationException("Preset was not saved.");
@@ -70,7 +71,7 @@ internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops
     }
     private static void ClearActive(WorkspaceState state)
     {
-        state.ActivePreset=null;state.ActiveRevision=null;state.Partial=false;state.SessionStacks.Clear();state.LateHandled.Clear();
+        state.ActivePreset=null;state.ActiveRevision=null;state.Partial=false;state.LatePaused=false;state.SessionStacks.Clear();state.LateHandled.Clear();
     }
     private static WorkspacePreset RequirePreset(WorkspaceState state,Guid id,long revision)
     {
@@ -216,8 +217,8 @@ internal sealed class WorkspaceService(Profiles profiles,DesktopService desktops
             {report=new(report.Results.Append(new(focus,"Failed",ex.Message)).ToArray(),false);}
         }
         profiles.EditWorkspace(state=>{
-            state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;
-            state.LateHandled=plan.Placements.Where(p=>applied.Contains(p.ProfileId)).Select(p=>p.Key.RecordKey).Distinct().ToList();
+            state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
+            state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
             state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Where(z=>z.Active.HasValue).ToDictionary(z=>z.Id,z=>z.Active!.Value);
         });
         return report;

@@ -50,7 +50,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=!minimized&&Native.IsZoomed(h);
             var source=WindowRegistry.Monitors().FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
-            if(source?.StableId is not { } id)throw new InvalidOperationException("The original monitor has no verified identity.");
+            if(source is null||source.StableId is not { } id)throw new InvalidOperationException("The original monitor has no verified identity.");
             RequireMonitor(id);
             var bounds=Native.NormalBounds(h);
             if(!bounds.Valid)throw new InvalidOperationException("Original window placement is unavailable.");

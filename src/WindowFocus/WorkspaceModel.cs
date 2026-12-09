@@ -45,6 +45,7 @@ internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bo
 internal sealed record WorkspaceUndo(DateTimeOffset Created,List<PlacementSnapshot> Windows);
 internal sealed class WorkspaceState
 {
+    public WorkspaceState() { }
     public int Schema {get;set;}=1;
     public List<DurableProfile> Profiles {get;set;}=new();
     public List<DisplayReference> Displays {get;set;}=new();
@@ -54,6 +55,7 @@ internal sealed class WorkspaceState
     public Guid? ActivePreset {get;set;}
     public long? ActiveRevision {get;set;}
     public bool Partial {get;set;}
+    public bool LatePaused {get;set;}
     public WorkspaceUndo? Undo {get;set;}
     public List<string> LateHandled {get;set;}=new();
     public Dictionary<Guid,Guid> SessionStacks {get;set;}=new();

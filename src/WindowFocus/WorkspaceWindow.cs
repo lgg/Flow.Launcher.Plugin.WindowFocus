@@ -128,6 +128,17 @@ internal sealed partial class WorkspaceWindow : Window
         view=section;inventoryFilter=section switch{"Inbox"=>"Inbox","Ignored"=>"Ignored","Unnamed"=>"Unnamed",_=>"All"};
         Render();
     }
+    public async Task Reopen(string section,Guid? presetId=null,Identity? window=null)
+    {
+        await Safe(async ()=>{
+            await Refresh(false);
+            if(presetId is { } id&&data.State.Presets.FirstOrDefault(p=>p.Id==id) is { } preset)await Select(preset);
+            Navigate(section);
+            if(window is not null)
+                windows.SelectedItem=windows.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is InventoryRow row&&row.Live?.Key.SameWindow(window)==true);
+        });
+    }
+    public Task CaptureFromFlow()=>Safe(Capture);
     private void ResizePanels()
     {
         panels[0].MinWidth=leftVisible?210:0;panels[0].Width=new GridLength(leftVisible?290:0);

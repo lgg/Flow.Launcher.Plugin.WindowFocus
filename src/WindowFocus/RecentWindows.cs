@@ -62,6 +62,11 @@ internal sealed class RecentWindows : IDisposable
     public int HookCount => (foregroundHook!=0?1:0)+(destroyHook!=0?1:0);
     public bool IsRecent(Identity k) => history.IsRecent(FocusKey.From(k));
 
+    public OpenWindow? LastActive(IReadOnlyList<OpenWindow> windows)
+    {
+        var byIdentity=windows.GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
+        return history.MostRecent().Where(byIdentity.ContainsKey).Select(k=>byIdentity[k]).FirstOrDefault();
+    }
     public OpenWindow? Previous(IReadOnlyList<OpenWindow> windows)
     {
         var active=Native.GetForegroundWindow();

@@ -1,6 +1,5 @@
 using System.IO;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace WindowFocus;
 
@@ -24,10 +23,11 @@ internal sealed class WindowActions
         }
         Check(w);
         Native.SetForegroundWindow(h);
-        for(int i=0;i<12;i++)
+        for(int i=0;i<24;i++)
         {
             if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The window closed during activation.");
             if(Native.GetForegroundWindow()==h) return;
+            if(i==8) Native.SetForegroundWindow(h);
             Thread.Sleep(15);
         }
         Check(w);
@@ -38,6 +38,8 @@ internal sealed class WindowActions
     {
         var h=Check(w);
         bool wasMinimized=Native.IsIconic(h);
+        bool already=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h)&&!Native.IsZoomed(h),_=>false };
+        if(already)return;
         Native.ShowWindowAsync(h,command);
         for(int i=0;i<20;i++)
         {
@@ -57,12 +59,7 @@ internal sealed class WindowActions
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=Native.IsZoomed(h);
             if(minimized||maximized) Show(w,9);
-            if(Native.IsZoomed(h))
-            {
-                Native.ShowWindowAsync(h,9);
-                for(int i=0;i<20 && Native.IsZoomed(h);i++) Thread.Sleep(15);
-                if(Native.IsZoomed(h)) throw new InvalidOperationException("The window could not be restored to normal size.");
-            }
+            if(Native.IsZoomed(h)) Show(w,9);
             Check(w);
             var bounds=Native.Bounds(h);
             if(!bounds.Valid) throw new InvalidOperationException("Window bounds are unavailable.");
@@ -76,7 +73,7 @@ internal sealed class WindowActions
                 if(Math.Abs(actual.Left-corrected.Left)>8 || Math.Abs(actual.Top-corrected.Top)>8) MoveTo(corrected);
                 actual=Native.Bounds(h);
             }
-            if(!actual.Valid || Geometry.IsLost(actual,new[]{target.Bounds}) || Native.MonitorFromWindow(h,2)!=target.Handle || (center && !Geometry.IsCentered(actual,target.Work,16)))
+            if(!actual.Valid || Geometry.IsLost(actual,new[]{target.Work}) || Native.MonitorFromWindow(h,2)!=target.Handle || (center && !Geometry.IsCentered(actual,target.Work,16)))
                 throw new InvalidOperationException("The application refused to move to the selected monitor.");
             void MoveTo(Area a)
             {
@@ -86,7 +83,7 @@ internal sealed class WindowActions
                 {
                     Check(w);
                     var now=Native.Bounds(h);
-                    if(now.Valid && Math.Abs(now.Left-a.Left)<=8 && Math.Abs(now.Top-a.Top)<=8) return;
+                    if(now.Valid && Math.Abs(now.Left-a.Left)<=8 && Math.Abs(now.Top-a.Top)<=8 && Math.Abs(now.Width-a.Width)<=16 && Math.Abs(now.Height-a.Height)<=16) return;
                     Thread.Sleep(25);
                 }
             }
@@ -95,6 +92,17 @@ internal sealed class WindowActions
         });
     }
     public void Recover(OpenWindow w,Monitor target) => Position(w,target,true);
+    public bool RecoverIfLost(OpenWindow w,Monitor target)
+    {
+        var h=Check(w);
+        if(Native.IsIconic(h) || desktops.Identify(h).Current!=true) return false;
+        bool lost=false;
+        var monitors=WindowRegistry.Monitors();
+        Native.InPhysicalPixels(()=>lost=Geometry.IsLost(Native.Bounds(h),monitors.Select(m=>m.Work)));
+        if(!lost)return false;
+        Recover(w,target);
+        return true;
+    }
     public void Bring(OpenWindow w,Monitor target)
     {
         desktops.BringHere(Check(w));

@@ -21,7 +21,10 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     private IReadOnlyList<OpenWindow> snapshot=Array.Empty<OpenWindow>();
     private IReadOnlyList<DesktopInfo> desktopList=Array.Empty<DesktopInfo>();
     private long scannedAt=-1000;
-    private bool disposed;
+    private long generation;
+    private long scannedGeneration=-1;
+    private volatile bool disposed;
+    private string lastQuery = "wf";
 
     public void Init(PluginInitContext ctx)
     {
@@ -29,7 +32,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         dispatcher=Application.Current.Dispatcher;
         registry=new WindowRegistry(desktops);
         actions=new WindowActions(desktops);
-        recent=dispatcher.Invoke(()=>new RecentWindows());
+        recent=dispatcher.Invoke(()=>new RecentWindows(Invalidate));
         if(profiles.LoadError is not null)
             context.API.ShowMsg("Window Focus","Settings could not be loaded. The original file will be backed up before saving.");
     }
@@ -38,8 +41,10 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     {
         lock(gate)
         {
-            if(force || Environment.TickCount64-scannedAt>=300)
+            long targetGeneration=Volatile.Read(ref generation);
+            if(force || targetGeneration!=scannedGeneration || Environment.TickCount64-scannedAt>=300)
             {
+                long scanStart=Environment.TickCount64;
                 snapshot=registry.Scan();
                 desktopList=desktops.List();
                 if(desktopList.Count==0)
@@ -47,7 +52,8 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
                     var current=snapshot.FirstOrDefault(w=>w.CurrentDesktop==true && w.DesktopId!=Guid.Empty);
                     if(current is not null)desktopList=new[]{new DesktopInfo(current.DesktopId,1,"Desktop 1")};
                 }
-                scannedAt=Environment.TickCount64;
+                scannedAt=scanStart;
+                scannedGeneration=targetGeneration;
             }
             return (snapshot,desktopList);
         }
@@ -55,7 +61,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
 
     private void Invalidate()
     {
-        lock(gate) scannedAt=long.MinValue/2;
+        Interlocked.Increment(ref generation);
     }
 
     private bool Perform(Action action,bool hide=true)
@@ -80,6 +86,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     public List<Result> Query(Query query)
     {
         if(disposed) return new();
+        Volatile.Write(ref lastQuery, query.RawQuery);
         try
         {
             var (windows,ds)=Snapshot();
@@ -110,7 +117,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
             var list=new List<Result>();
             foreach(var w in windows)
             {
-                if(profiles.CurrentOnly && w.CurrentDesktop==false && !q.Equals("lost",StringComparison.OrdinalIgnoreCase)) continue;
+                if(profiles.CurrentOnly && w.CurrentDesktop==false && !Search.HasLostFilter(q)) continue;
                 var profile=profiles.Get(w.Key);
                 var d=ds.FirstOrDefault(x=>x.Id==w.DesktopId);
                 var item=new SearchItem(profile.Alias,w.Title,w.App,profile.Group,profiles.MonitorName(w.Monitor),d?.Name??"",
@@ -136,19 +143,20 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         string status=string.Join(" · ",new[]{w.Key.Marker==0?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
         string subtitle=string.Join(" · ",new[]{p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null}.OfType<string>());
         return new(){Title=p.Alias.Length>0?p.Alias:w.Title,SubTitle=subtitle,IcoPath=w.Path is not null && File.Exists(w.Path)?w.Path:Icon,
-            Score=score,ContextData=w,Action=_=>Perform(()=>actions.Focus(w))};
+            Score=score,RecordKey=w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=w,Action=_=>Perform(()=>actions.Focus(w))};
     }
 
     public List<Result> LoadContextMenus(Result selectedResult)
     {
         if(selectedResult.ContextData is not OpenWindow w) return new();
+        if(!WindowRegistry.Alive(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
         if(w.Key.Marker==0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
         {
             Command("Focus window","Switch to its desktop without rearranging windows",()=>actions.Focus(w)),
             Command(p.Alias.Length>0?"Rename window":"Name window","Private alias, independent of the application's title",()=>EditProfile(w),false),
-            Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>profiles.Set(w.Key,profiles.Get(w.Key) with{Favorite=!profiles.Get(w.Key).Favorite}),false),
+            Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Favorite=!profiles.Get(w.Key).Favorite});RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),
             Command("Center on its monitor","Keep its desktop and center within the work area",()=>actions.Recover(w,w.Monitor??WindowRegistry.CurrentMonitor())),
             Command("Bring here","Move to the current desktop and cursor monitor, then focus",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
@@ -159,7 +167,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
             Command(w.Topmost?"Disable always on top":"Always on top","Toggle topmost state",()=>actions.Topmost(w)),
             Command("Copy original title","Copy the current application title",()=>Clipboard.SetText(Native.Title(WindowActions.Check(w))),false)
         };
-        if(p.Alias.Length>0)list.Insert(2,Command("Reset name","Remove the alias without modifying the window",()=>profiles.Set(w.Key,profiles.Get(w.Key) with{Alias=""}),false));
+        if(p.Alias.Length>0)list.Insert(2,Command("Reset name","Remove the alias without modifying the window",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Alias=""});RefreshResults();},false));
         if(WindowActions.CanLaunch(w))list.Add(Command("New application window","Launch a new window for this application",()=>actions.NewWindow(w)));
         foreach(var monitor in WindowRegistry.Monitors())
         {
@@ -178,12 +186,18 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         return list;
     }
 
+    private void RefreshResults()
+    {
+        Invalidate();
+        if(!disposed)context.API.ChangeQuery(Volatile.Read(ref lastQuery),true);
+    }
+
     private void EditProfile(OpenWindow w)
     {
         WindowActions.Check(w);
         var p=profiles.Get(w.Key);
         if(Editor.Edit("Name this window",w.Title,new[]{("Window name",p.Alias),("Group (optional)",p.Group)}) is { } values)
-            profiles.Set(w.Key,p with{Alias=values[0].Trim(),Group=values[1].Trim()});
+            {profiles.Set(w.Key,p with{Alias=values[0].Trim(),Group=values[1].Trim()});RefreshResults();}
     }
     private void RecoverAll()
     {
@@ -191,14 +205,17 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         var monitor=WindowRegistry.CurrentMonitor();
         if(windows.Count==0){context.API.ShowMsg("Window Focus","No lost visible windows on the current desktop.");return;}
         if(MessageBox.Show($"Recover {windows.Count} lost window(s) to {profiles.MonitorName(monitor)}?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        var approved=windows.Select(w=>w.Key).ToHashSet();
+        windows=Snapshot(true).Windows.Where(w=>approved.Contains(w.Key) && w.Lost && !w.Minimized && w.CurrentDesktop==true).ToList();
+        monitor=WindowRegistry.CurrentMonitor();
         int success=0;
         var errors=new List<string>();
         foreach(var w in windows)
         {
-            try { actions.Recover(w,monitor); success++; }
+            try { if(actions.RecoverIfLost(w,monitor)) success++; }
             catch(Exception ex){errors.Add(w.Title+": "+ex.Message);}
         }
-        context.API.ShowMsg("Window Focus",$"Recovered {success} of {windows.Count} windows.");
+        context.API.ShowMsg("Window Focus",$"Recovered {success} of {approved.Count} originally selected windows.");
         if(errors.Count>0) MessageBox.Show(string.Join("\n",errors),"Windows not recovered",MessageBoxButton.OK,MessageBoxImage.Warning);
     }
     private void Diagnostics()
@@ -217,7 +234,12 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         panel.Children.Add(new TextBlock{Text="Name windows privately and navigate your workspace without changing application titles.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,16)});
         var named=new CheckBox{Content="Prioritize named windows",IsChecked=profiles.PreferNamed,Margin=new Thickness(0,4,0,4)};
         var current=new CheckBox{Content="Search current desktop only",IsChecked=profiles.CurrentOnly,Margin=new Thickness(0,4,0,4)};
-        void SaveOptions()=>Perform(()=>profiles.Options(named.IsChecked==true,current.IsChecked==true),false);
+        void SaveOptions()
+        {
+            Perform(()=>profiles.Options(named.IsChecked==true,current.IsChecked==true),false);
+            named.IsChecked=profiles.PreferNamed;
+            current.IsChecked=profiles.CurrentOnly;
+        }
         named.Click+=(_,_)=>SaveOptions();current.Click+=(_,_)=>SaveOptions();
         panel.Children.Add(named);panel.Children.Add(current);
         panel.Children.Add(new TextBlock{Text="Monitor names",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,20,0,8)});

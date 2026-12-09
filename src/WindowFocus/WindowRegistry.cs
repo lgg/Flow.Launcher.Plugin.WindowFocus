@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 namespace WindowFocus;
 
 internal sealed record Monitor(nint Handle,string Device,int Number,Area Bounds,Area Work,bool Primary);
-internal sealed record Identity(nint Handle,uint Pid,uint Thread,long Started,long Marker);
+
 internal sealed record OpenWindow(Identity Key,string Title,string App,string? Path,Area Bounds,Monitor? Monitor,Guid DesktopId,bool? CurrentDesktop,bool Minimized,bool Maximized,bool Lost,bool Topmost);
 internal sealed class WindowRegistry
 {
@@ -16,11 +16,11 @@ internal sealed class WindowRegistry
     public static IReadOnlyList<Monitor> Monitors()
     {
         var raw=new List<(nint H,Native.MonitorInfo I)>();
-        Native.InPhysicalPixels(()=>Native.EnumDisplayMonitors(0,0,(h,_,_,_)=>{
+        Native.InPhysicalPixels(()=>Native.Require(Native.EnumDisplayMonitors(0,0,(h,_,_,_)=>{
             var mi=new Native.MonitorInfo{Size=Marshal.SizeOf<Native.MonitorInfo>(),Device=""};
             if(Native.GetMonitorInfo(h,ref mi)) raw.Add((h,mi));
             return true;
-        },0));
+        },0),"Unable to enumerate monitors."));
         return raw.OrderByDescending(x=>(x.I.Flags&1)!=0).ThenBy(x=>x.I.Bounds.Left).ThenBy(x=>x.I.Bounds.Top)
             .Select((x,i)=>new Monitor(x.H,x.I.Device,i+1,x.I.Bounds.Area,x.I.Work.Area,(x.I.Flags&1)!=0)).ToArray();
     }
@@ -48,6 +48,8 @@ internal sealed class WindowRegistry
                 if(candidate==0) candidate=1;
                 if(Native.SetProp(h,Native.Marker,new nint(candidate))) token=Native.GetProp(h,Native.Marker).ToInt64();
             }
+            if(Native.GetWindowThreadProcessId(h,out uint currentPid)!=thread || currentPid!=pid)
+                throw new InvalidOperationException("The window changed during identification.");
             return new(h,pid,thread,started,token);
         }
     }
@@ -71,7 +73,7 @@ internal sealed class WindowRegistry
         var monitors=Monitors();
         var result=new List<OpenWindow>();
         var processCache=new Dictionary<uint,(string Name,string? Path)>();
-        Native.InPhysicalPixels(()=>Native.EnumWindows((h,_)=>{
+        Native.InPhysicalPixels(()=>Native.Require(Native.EnumWindows((h,_)=>{
             try
             {
                 if(!Native.IsWindowVisible(h)) return true;
@@ -102,14 +104,14 @@ internal sealed class WindowRegistry
                 var rect=Native.Bounds(h);
                 bool min=Native.IsIconic(h),max=Native.IsZoomed(h);
                 var mon=monitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
-                bool lost=Geometry.IsLost(rect,monitors.Select(m=>m.Bounds));
+                bool lost=Geometry.IsLost(rect,monitors.Select(m=>m.Work));
                 if(Alive(key)) result.Add(new(key,title,info.Name,info.Path,rect,mon,desktop.Id,desktop.Current,min,max,lost,(ex&8)!=0));
             }
             catch(ArgumentException) { }
             catch(InvalidOperationException) { }
             catch(Win32Exception) { }
             return true;
-        },0));
+        },0),"Unable to enumerate windows."));
         return result;
     }
 }

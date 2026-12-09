@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Diagnostics;
 using System.ComponentModel;
 
 namespace WindowFocus;
@@ -59,7 +58,6 @@ internal static class Native
     [DllImport("user32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowRect(nint hwnd,out Rect rect);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool GetWindowPlacement(nint hwnd,ref Placement placement);
-    [DllImport("user32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool SetWindowPlacement(nint hwnd,ref Placement placement);
     [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd,uint flags);
     [DllImport("user32.dll")] internal static extern nint MonitorFromPoint(Point point,uint flags);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool GetCursorPos(out Point point);
@@ -88,6 +86,7 @@ internal static class Native
     internal static void InPhysicalPixels(Action action)
     {
         nint old=SetThreadDpiAwarenessContext(new nint(-4));
+        if(old==0) throw new InvalidOperationException("Could not enter per-monitor DPI awareness.");
         try { action(); } finally { if(old!=0) SetThreadDpiAwarenessContext(old); }
     }
     internal static Area Bounds(nint h)
@@ -97,7 +96,7 @@ internal static class Native
         if(!GetWindowPlacement(h,ref p)) return default;
         var mi=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>(),Device=""};
         var a=p.Normal.Area;
-        if(GetMonitorInfo(MonitorFromWindow(h,2),ref mi))
+        if((GetWindowLongPtr(h,-20).ToInt64()&0x80)==0 && GetMonitorInfo(MonitorFromWindow(h,2),ref mi))
         {
             int dx=mi.Work.Left-mi.Bounds.Left,dy=mi.Work.Top-mi.Bounds.Top;
             return new(a.Left+dx,a.Top+dy,a.Right+dx,a.Bottom+dy);

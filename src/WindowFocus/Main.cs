@@ -133,6 +133,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         if(disposed)return new();
         token.ThrowIfCancellationRequested();
         Volatile.Write(ref lastQuery,query.TrimmedQuery);
+        var command=SpecialCommand(query.Search.Trim());
+        if(command is not null)return new(){command};
         try
         {
             var pending=worker.RunAsync(()=>QueryCore(query,token),token);
@@ -147,15 +149,20 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         catch(OperationCanceledException) when(disposed) { return new(); }
     }
 
+    private Result? SpecialCommand(string query)
+    {
+        if(query.Equals("recover all",StringComparison.OrdinalIgnoreCase))
+            return WorkflowCommand("Recover lost windows","Center only windows outside all connected displays",RecoverAllAsync);
+        if(query.Equals("diagnostics",StringComparison.OrdinalIgnoreCase))
+            return WorkflowCommand("Window Focus diagnostics","Display monitors, desktop support and window counts",DiagnosticsAsync);
+        return null;
+    }
+
     private List<Result> QueryCore(Query query,CancellationToken token)
     {
         try
         {
             string q=query.Search.Trim();
-            if(q.Equals("recover all",StringComparison.OrdinalIgnoreCase))
-                return new(){WorkflowCommand("Recover lost windows","Center only windows outside all connected displays",RecoverAllAsync)};
-            if(q.Equals("diagnostics",StringComparison.OrdinalIgnoreCase))
-                return new(){WorkflowCommand("Window Focus diagnostics","Display monitors, desktop support and window counts",DiagnosticsAsync)};
             var (windows,ds)=Snapshot(token:token);
             if(q.Equals("last",StringComparison.OrdinalIgnoreCase))
             {
@@ -224,7 +231,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             Command("Focus window","Switch to its desktop without rearranging windows",()=>actions.Focus(w)),
             WorkflowCommand(p.Alias.Length>0?"Rename window":"Name window","Private alias, independent of the application's title",()=>EditProfileAsync(w)),
-            Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Favorite=!profiles.Get(w.Key).Favorite});RefreshResults();},false),
+            Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Favorite=!p.Favorite});RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),
             Command("Center on its monitor","Keep its desktop and center within the work area",()=>actions.CenterOnOwnMonitor(w)),
             Command("Bring here","Move to the current desktop and cursor monitor, then focus",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
@@ -236,7 +243,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             Command("Restore","Return to normal or previous maximized state",()=>actions.Show(w,9)),
             Command("Minimize","Minimize this window",()=>actions.Show(w,6)),
             Command("Maximize","Maximize this window",()=>actions.Show(w,3)),
-            Command(w.Topmost?"Disable always on top":"Always on top","Toggle topmost state",()=>actions.Topmost(w)),
+            Command(w.Topmost?"Disable always on top":"Always on top","Toggle topmost state",()=>actions.Topmost(w,!w.Topmost)),
             WorkflowCommand("Copy original title","Copy the current application title",async ()=>{
                 var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(w))).ConfigureAwait(false);
                 await OnUiAsync(()=>Clipboard.SetText(title)).ConfigureAwait(false);

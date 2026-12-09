@@ -26,9 +26,21 @@ internal static class PreviewWindow
         var fallback=new TextBlock{Text="Live preview is unavailable for this window. Press Esc to close.",TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(20)};
         dialog.Content=fallback;
         nint thumbnail=0;
+        void ReleaseThumbnail()
+        {
+            if(thumbnail==0)return;
+            DwmUnregisterThumbnail(thumbnail);
+            thumbnail=0;
+        }
         void Update()
         {
-            if(thumbnail==0 || DwmQueryThumbnailSourceSize(thumbnail,out var source)!=0 || source.Width<=0 || source.Height<=0)return;
+            if(thumbnail==0)return;
+            if(!WindowIdentity.MatchesHandle(window.Key) || DwmQueryThumbnailSourceSize(thumbnail,out var source)!=0 || source.Width<=0 || source.Height<=0)
+            {
+                ReleaseThumbnail();
+                fallback.Visibility=Visibility.Visible;
+                return;
+            }
             var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(dialog);
             if(dialog.Content is not FrameworkElement element)return;
             int width=(int)(element.ActualWidth*dpi.DpiScaleX),height=(int)(element.ActualHeight*dpi.DpiScaleY);
@@ -37,6 +49,7 @@ internal static class PreviewWindow
             int w=Math.Max(1,(int)(source.Width*scale)),h=Math.Max(1,(int)(source.Height*scale)),x=(width-w)/2,y=(height-h)/2;
             var p=new ThumbnailProperties{Flags=1|4|8,Destination=new Native.Rect{Left=x,Top=y,Right=x+w,Bottom=y+h},Opacity=255,Visible=true};
             if(DwmUpdateThumbnailProperties(thumbnail,ref p)==0)fallback.Visibility=Visibility.Hidden;
+            else { ReleaseThumbnail();fallback.Visibility=Visibility.Visible; }
         }
         dialog.Content=new Grid{Children={fallback}};
         dialog.Loaded+=(_,_)=>{
@@ -45,7 +58,10 @@ internal static class PreviewWindow
         };
         dialog.SizeChanged+=(_,_)=>Update();
         dialog.PreviewKeyDown+=(_,e)=>{if(e.Key==System.Windows.Input.Key.Escape)dialog.Close();};
-        dialog.Closed+=(_,_)=>{if(thumbnail!=0)DwmUnregisterThumbnail(thumbnail);};
+        var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
+        timer.Tick+=(_,_)=>Update();
+        dialog.Loaded+=(_,_)=>timer.Start();
+        dialog.Closed+=(_,_)=>{timer.Stop();ReleaseThumbnail();};
         dialog.ShowDialog();
     }
 }

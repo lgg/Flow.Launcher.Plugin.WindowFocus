@@ -119,15 +119,15 @@ internal sealed class WindowActions
         Focus(w);
     }
     public void MoveDesktop(OpenWindow w,Guid id) => desktops.Move(w.Key,id);
-    public void Topmost(OpenWindow w)
+    public void Topmost(OpenWindow w,bool enabled)
     {
         var h=Check(w);
-        bool top=(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0;
-        Native.Require(Native.SetWindowPos(h,new nint(top?-2:-1),0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to change always-on-top.");
+        if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==enabled)return;
+        Native.Require(Native.SetWindowPos(h,new nint(enabled?-1:-2),0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to change always-on-top.");
         for(int i=0;i<20;i++)
         {
             Check(w);
-            if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=top)return;
+            if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==enabled)return;
             Thread.Sleep(25);
         }
         throw new InvalidOperationException("Windows did not change always-on-top.");

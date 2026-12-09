@@ -20,12 +20,14 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private sealed record CapturedInput(long SessionId,bool Group,string Value);
     private CapturedInput? capturedInput;
     private Window? inputHost;
+    private TextBox? inputBox;
     private bool inputAttached;
     private string inputKeyword="wf";
 
     private void CaptureRenameInput(object sender,TextChangedEventArgs e)
     {
         if(e.OriginalSource is not TextBox box || box.Name!="QueryTextBox")return;
+        inputBox=box;
         var draft=renameSession.Current;
         if(draft is null)return;
         string text=box.Text.TrimStart();
@@ -48,6 +50,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(inputAttached)inputHost?.RemoveHandler(TextBoxBase.TextChangedEvent,new TextChangedEventHandler(CaptureRenameInput));
         inputHost=null;
+        inputBox=null;
         inputAttached=false;
         Volatile.Write(ref capturedInput,null);
     }
@@ -230,6 +233,14 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             string q=raw.Trim();
             bool rename=Search.TryRenameQuery(q,out var renameFilter);
             if(rename)q=renameFilter;
+            var pending=renameSession.Current;
+            if(pending is not null && !WindowIdentity.MatchesHandle(pending.Target))
+            {
+                renameSession.Cancel(pending.Revision);
+                pending=null;
+                PostUi(()=>{if(renameSession.Current is null)DetachRenameInput();});
+            }
+            if(rename && pending is not null)return PendingRenameResults(pending,keyword);
             nint renameMonitor=rename?recent.RenameMonitor():0;
             var (windows,ds)=Snapshot(query.IsReQuery,token);
             if(!rename && q.Equals("last",StringComparison.OrdinalIgnoreCase))
@@ -285,20 +296,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             {
                 list.Add(new Result{Title="Name or rename a window",SubTitle="Last active window on this monitor first · wf rename",IcoPath=Icon,Score=1000,Action=_=>{context.API.ChangeQuery(keyword+" rename ",true);return false;}});
             }
-            if((rename || q.Length==0) && renameSession.Current is { } pending)
-            {
-                if(WindowIdentity.MatchesHandle(pending.Target))
-                {
-                    foreach(var result in list)if(result.Score==Result.MaxScore)result.Score=Result.MaxScore-1;
-                    var resume=WorkflowCommand("Resume rename: "+pending.Title,"Unsaved draft · "+pending.Alias,()=>ResumeRenameAsync(keyword),Result.MaxScore);
-                    resume.AddSelectedCount=false;
-                    list.Add(resume);
-                    var discard=WorkflowCommand("Discard rename draft","Cancel before choosing another window",()=>CancelRenameAsync(pending.Revision,keyword),Result.MaxScore-2);
-                    discard.AddSelectedCount=false;
-                    list.Add(discard);
-                }
-                else {renameSession.Cancel(pending.Revision);PostUi(DetachRenameInput);}
-            }
+            if(q.Length==0 && pending is not null)list.AddRange(PendingRenameResults(pending,keyword));
             foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
                 foreach(var result in duplicate)
                     if(result.ContextData is OpenWindow window){result.SubTitle+=$" · HWND {window.Key.Handle.ToInt64():X}";result.SubTitleToolTip=result.SubTitle;}
@@ -382,29 +380,41 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         PostUi(()=>{if(context.API.IsMainWindowVisible())context.API.ReQuery(false);});
     }
 
-    private async Task ShowRenameQueryAsync(RenameDraft draft,string keyword)
+    private List<Result> PendingRenameResults(RenameDraft draft,string keyword)
+    {
+        var resume=WorkflowCommand("Resume rename: "+draft.Title,"Unsaved draft · "+draft.Alias,()=>ResumeRenameAsync(keyword),1000000);
+        var discard=WorkflowCommand("Discard rename draft","Cancel before choosing another window",()=>CancelRenameAsync(draft.Revision,keyword),900000);
+        resume.AddSelectedCount=discard.AddSelectedCount=false;
+        return new(){resume,discard};
+    }
+
+    private async Task ShowRenameQueryAsync(RenameDraft draft,string keyword,bool selectValue=false)
     {
         await OnUiAsync(()=>{
             inputKeyword=keyword;
             AttachRenameInput();
             Volatile.Write(ref capturedInput,null);
             context.API.BackToQueryResults();
-            context.API.ChangeQuery(keyword+" edit "+draft.Prompt+" "+draft.Value,true);
+            string prefix=keyword+" edit "+draft.Prompt+" ";
+            context.API.ChangeQuery(prefix+draft.Value,true);
             context.API.FocusQueryTextBox();
+            if(selectValue && inputBox is { } box && box.Text==prefix+draft.Value)
+                box.Select(prefix.Length,draft.Value.Length);
         }).ConfigureAwait(false);
     }
 
     private async Task<bool> BeginRenameAsync(OpenWindow w,string keyword)
     {
         if(profiles.UseDialogEditor && renameSession.Current is null)return await EditProfileAsync(w).ConfigureAwait(false);
-        var draft=await worker.RunAsync(()=>{
+        var selected=await worker.RunAsync(()=>{
             if(SyncDraft() is { } existing && WindowIdentity.MatchesHandle(existing.Target))
-                return existing;
+                return (Draft:existing,New:false,SameWindow:existing.Target.SameWindow(w.Key));
             var bound=WindowActions.Bind(w);
             var p=profiles.Get(bound.Key);
-            return renameSession.Start(bound.Key,Native.Title(bound.Key.Handle),p.Alias,p.Group);
+            return (Draft:renameSession.Start(bound.Key,Native.Title(bound.Key.Handle),p.Alias,p.Group),New:true,SameWindow:true);
         }).ConfigureAwait(false);
-        await ShowRenameQueryAsync(draft,keyword).ConfigureAwait(false);
+        if(!selected.SameWindow)return await ReturnToRenameAsync(keyword).ConfigureAwait(false);
+        await ShowRenameQueryAsync(selected.Draft,keyword,selected.New).ConfigureAwait(false);
         return false;
     }
 
@@ -422,7 +432,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         if(!WindowIdentity.MatchesHandle(draft.Target))
         {
             renameSession.Cancel(draft.Revision);
-            PostUi(DetachRenameInput);
+            PostUi(()=>{if(renameSession.Current is null)DetachRenameInput();});
             return new(){WorkflowCommand("Window has closed","Draft discarded; choose another window",()=>ReturnToRenameAsync(keyword))};
         }
         var valid=renameSession.Confirm(draft.Revision) is not null;
@@ -448,7 +458,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private async Task<bool> SwitchRenameFieldAsync(long revision,bool group,string keyword)
     {
         var draft=await worker.RunAsync(()=>{SyncDraft();return renameSession.SwitchField(revision,group);}).ConfigureAwait(false);
-        if(draft is not null)await ShowRenameQueryAsync(draft,keyword).ConfigureAwait(false);
+        if(draft is not null)await ShowRenameQueryAsync(draft,keyword,true).ConfigureAwait(false);
         else RefreshResults();
         return false;
     }
@@ -480,6 +490,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             await OnUiAsync(DetachRenameInput).ConfigureAwait(false);
             return await ReturnToRenameAsync(keyword).ConfigureAwait(false);
         }
+        RefreshResults();
         return false;
     }
 

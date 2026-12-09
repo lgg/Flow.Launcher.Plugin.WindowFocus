@@ -177,6 +177,7 @@ public static class Program
                 Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Explicit naming binds the window identity");
                 var repeated=RunQuery("rename Package Test Alias").Single(r=>r.Title=="Rename: Package Test Alias");
                 Assert(!Execute(repeated) && queryBox.Text=="wf edit name Package Test Alias","Existing alias is prefilled inline");
+                Assert(queryBox.SelectedText=="Package Test Alias","Existing inline alias is selected without removing the command prefix");
                 queryBox.Text="wf edit name Discard me";
                 var cancel=RunQuery("edit name Discard me").Single(r=>r.Title=="Cancel rename");
                 Assert(!Execute(cancel) && RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Cancel leaves saved alias unchanged");

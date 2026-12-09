@@ -16,7 +16,13 @@ internal sealed class RenameSession
     public RenameDraft Start(Identity target,string title,string alias,string group)
     {
         long id=++revision;
-        return draft=new(target,title,alias,group,false,id,id);
+        return Publish(new(target,title,alias,group,false,id,id));
+    }
+
+    private RenameDraft Publish(RenameDraft value)
+    {
+        Volatile.Write(ref draft,value);
+        return value;
     }
 
     public static bool TryRead(string query,out bool group,out string value)
@@ -36,13 +42,13 @@ internal sealed class RenameSession
     {
         if(draft is null || draft.EditingGroup!=group)return null;
         if(draft.Value==value)return draft;
-        return draft=group?draft with{Group=value,Revision=++revision}:draft with{Alias=value,Revision=++revision};
+        return Publish(group?draft with{Group=value,Revision=++revision}:draft with{Alias=value,Revision=++revision});
     }
 
     public RenameDraft? SwitchField(long expected,bool group)
     {
         if(draft is null || draft.Revision!=expected)return null;
-        return draft=draft with{EditingGroup=group,Revision=++revision};
+        return Publish(draft with{EditingGroup=group,Revision=++revision});
     }
 
     public RenameDraft? Confirm(long expected)
@@ -54,7 +60,7 @@ internal sealed class RenameSession
     public bool Cancel(long expected)
     {
         if(draft?.Revision!=expected)return false;
-        draft=null;
+        Volatile.Write(ref draft,null);
         ++revision;
         return true;
     }

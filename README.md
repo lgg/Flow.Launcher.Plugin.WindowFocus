@@ -31,7 +31,7 @@ Requires Flow Launcher **2.1.4+** and Windows 10 (2004+) or Windows 11, x64
 3. Ensure `plugin.json` is at the root of that folder, then restart Flow Launcher
 4. Enter `wf` to search
 
-For upgrades, replace the existing Window Focus plugin files while Flow Launcher is closed. Local settings are stored separately.
+For upgrades, replace the existing Window Focus plugin files while Flow Launcher is closed. Local settings are stored in `%LOCALAPPDATA%\WindowFocus\settings.json`.
 
 ## Usage
 

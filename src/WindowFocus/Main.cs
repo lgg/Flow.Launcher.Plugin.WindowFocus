@@ -39,7 +39,6 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 registry=new WindowRegistry(desktops);
                 actions=new WindowActions(desktops);
                 recent=new RecentWindows(Invalidate);
-                Volatile.Write(ref monitors,WindowRegistry.Monitors());
             }).ConfigureAwait(false);
             if(profiles.LoadError is not null)
                 Notify("Settings could not be loaded. The original file will be backed up before saving.");
@@ -303,23 +302,23 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             monitorPanel.Children.Clear();
             foreach(var m in Volatile.Read(ref monitors))
             {
-            var b=new Button{Content=profiles.MonitorName(m),HorizontalContentAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,2,0,2)};
-            b.Click+=async (_,_)=>{
-                var old=profiles.MonitorName(m);
-                if(Editor.Edit("Monitor name",m.Device,new[]{("Name (empty to reset)",old.Contains(" · ")?old.Split(" · ",2)[1]:"")}) is {} v)
-                {
-                    b.IsEnabled=false;
-                    try { await PerformAsync(()=>profiles.RenameMonitor(m,v[0]),false); }
-                    finally { b.Content=profiles.MonitorName(m);b.IsEnabled=true; }
-                }
-            };
-            monitorPanel.Children.Add(b);
+                var b=new Button{Content=profiles.MonitorName(m),HorizontalContentAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,2,0,2)};
+                b.Click+=async (_,_)=>{
+                    var old=profiles.MonitorName(m);
+                    if(Editor.Edit("Monitor name",m.Device,new[]{("Name (empty to reset)",old.Contains(" · ")?old.Split(" · ",2)[1]:"")}) is {} v)
+                    {
+                        b.IsEnabled=false;
+                        try { await PerformAsync(()=>profiles.RenameMonitor(m,v[0]),false); }
+                        finally { b.Content=profiles.MonitorName(m);b.IsEnabled=true; }
+                    }
+                };
+                monitorPanel.Children.Add(b);
             }
         }
         PopulateMonitors();
         panel.Loaded+=async (_,_)=>{
             await PerformAsync(()=>Volatile.Write(ref monitors,WindowRegistry.Monitors()),false);
-            PopulateMonitors();
+            if(!disposed && panel.IsLoaded)PopulateMonitors();
         };
         void Add(string title,Action click)
         {

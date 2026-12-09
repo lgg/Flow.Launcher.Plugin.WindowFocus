@@ -23,18 +23,18 @@ internal sealed class DesktopService
     {
         if(Environment.TickCount64>=nextInternalAttempt)
         {
-        try
-        {
-            var list=VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
-            if(list.Length>0){ListingStatus="Shell desktop API";return list;}
-            ListingStatus="Shell API returned no desktops; registry fallback";
-            nextInternalAttempt=Environment.TickCount64+10000;
-        }
-        catch(Exception ex) when(ex is COMException or NotSupportedException or TypeInitializationException or InvalidOperationException or System.Reflection.TargetInvocationException or TypeLoadException or InvalidCastException)
-        {
-            nextInternalAttempt=Environment.TickCount64+10000;
-            ListingStatus=$"Registry fallback ({ex.GetType().Name})";
-        }
+            try
+            {
+                var list=VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
+                if(list.Length>0){ListingStatus="Shell desktop API";return list;}
+                ListingStatus="Shell API returned no desktops; registry fallback";
+                nextInternalAttempt=Environment.TickCount64+10000;
+            }
+            catch(Exception ex) when(ex is COMException or NotSupportedException or TypeInitializationException or InvalidOperationException or System.Reflection.TargetInvocationException or TypeLoadException or InvalidCastException)
+            {
+                nextInternalAttempt=Environment.TickCount64+10000;
+                ListingStatus=$"Registry fallback ({ex.GetType().Name})";
+            }
         }
         try { return ReadRegistry(); }
         catch(Exception ex) when(ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)

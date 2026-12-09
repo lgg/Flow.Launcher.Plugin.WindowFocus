@@ -29,6 +29,8 @@ internal sealed class RecentWindows : IDisposable
         if (window == 0 || obj != 0 || child != 0) return;
         try
         {
+            Native.GetWindowThreadProcessId(window,out uint pid);
+            if(pid==Environment.ProcessId)return;
             if (evt == 3) Record(window);
             invalidate();
         }

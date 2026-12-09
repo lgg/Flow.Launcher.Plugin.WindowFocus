@@ -56,7 +56,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         token.ThrowIfCancellationRequested();
         long targetGeneration=Volatile.Read(ref generation);
-        if(force || targetGeneration!=scannedGeneration || Environment.TickCount64-scannedAt>=1000)
+        if(ScanPolicy.NeedsRefresh(force,targetGeneration,scannedGeneration,Environment.TickCount64,scannedAt))
         {
             long started=Environment.TickCount64;
             var displays=WindowRegistry.Monitors();
@@ -137,7 +137,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(disposed)return new();
         token.ThrowIfCancellationRequested();
-        var command=SpecialCommand(query.Search.Trim());
+        var command=SpecialCommand((query.Search??"").Trim());
         if(command is not null)return new(){command};
         try
         {
@@ -166,10 +166,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         try
         {
-            string q=query.Search.Trim();
+            string q=(query.Search??"").Trim();
             bool rename=Search.TryRenameQuery(q,out var renameFilter);
             if(rename)q=renameFilter;
-            var (windows,ds)=Snapshot(token:token);
+            var (windows,ds)=Snapshot(query.IsReQuery,token);
             if(!rename && q.Equals("last",StringComparison.OrdinalIgnoreCase))
             {
                 var previous=recent.Previous(windows);
@@ -249,7 +249,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{var key=WindowActions.Bind(w).Key;profiles.Set(key,profiles.Get(key) with{Favorite=!p.Favorite});RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),
             Command("Center on its monitor","Keep its desktop and center within the work area",()=>actions.CenterOnOwnMonitor(w)),
-            Command("Bring here","Move to the current desktop and cursor monitor, then focus",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
+            Command("Bring here",profiles.AdvancedDesktopActions?"Move to the current desktop and cursor monitor, then focus":"Center a window on the current desktop and cursor monitor",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
             WorkflowCommand("Preview window","Display a live DWM thumbnail when available",async ()=>{
                 var bound=await worker.RunAsync(()=>WindowActions.Bind(w)).ConfigureAwait(false);
                 await OnUiAsync(()=>PreviewWindow.ShowPreview(bound)).ConfigureAwait(false);

@@ -4,7 +4,9 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 
 | Scenario | Expected behavior |
 | --- | --- |
-| Fresh installation | Start Flow Launcher with the extracted release ZIP; `wf` lists windows and `wf diagnostics` reports desktop discovery without assembly load errors |
+| Fresh installation | Start Flow Launcher with the extracted release ZIP; `wf` lists windows without loading the private desktop library |
+| Naming | `wf` exposes a naming command; right-click / Ctrl+O opens a menu with Name / rename window first; `wf rename chrome` opens a naming dialog on Enter |
+| Rapid search | Diagnostics scan count remains bounded; no window properties written by search or context menus |
 | Two Chrome windows with identical titles | Assign different aliases; switch tabs and restart Flow; aliases remain attached to the original live windows |
 | Identical titles and aliases | Both results have independent Flow history keys and target the correct window |
 | Close one named window and open another | New window must not inherit the previous name |
@@ -12,7 +14,7 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Disconnect a display with a window outside visible work area | Only off-screen windows appear under lost; recovery does not move healthy windows |
 | Minimized and maximized windows | Focus restores minimized; transfer preserves maximized state where supported |
 | Window refuses a requested move | Report the placement failure; restore its prior minimized/maximized state where possible |
-| Two virtual desktops | Focus changes desktop without moving the window; bring here changes desktop explicitly; move to desktop does not switch the active desktop |
+| Two virtual desktops | With advanced actions off, search lists eligible windows across desktops without invoking private COM. With explicit opt-in, test focus and move operations on a supported build; disable immediately if unstable |
 | Elevated window | Marker/activation failure is surfaced; no elevation prompt or unsafe automatic reassignment |
 | Close action | Confirmation before WM_CLOSE; unsaved document prompts remain under application control |
 | Preview | Live thumbnail for visible window; fallback message if unavailable; no leaked thumbnail after close |

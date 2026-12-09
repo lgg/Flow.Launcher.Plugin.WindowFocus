@@ -1,4 +1,9 @@
 using System.IO;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using System.Reflection;
 using System.Runtime.Loader;
 using Flow.Launcher.Plugin;
@@ -8,6 +13,16 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if(args.Length==1 && args[0]=="--fixture")
+        {
+            var app=new Application();
+            var window=new Window{Title=FixtureTitle,Width=320,Height=180,ShowInTaskbar=true};
+            window.Show();
+            Console.WriteLine(new WindowInteropHelper(window).Handle.ToInt64());
+            Console.Out.Flush();
+            app.Run();
+            return;
+        }
         if(args.Length!=3)throw new ArgumentException("Expected plugin path, generated probe path, and test mode.");
         var pluginPath=Path.GetFullPath(args[0]);
         var probePath=Path.GetFullPath(args[1]);
@@ -18,11 +33,12 @@ internal static class Program
         Assert(entry.FullName=="WindowFocus.Main","Package entry point uses the host plugin interface");
         var desktopType=plugin.GetType("WindowFocus.DesktopService",true)!;
         using var desktop=(IDisposable)Activator.CreateInstance(desktopType,nonPublic:true)!;
-        if(mode=="missing")
+        if(mode is "safe" or "missing")
         {
             var list=desktopType.GetMethod("List")!.Invoke(desktop,null);
-            Assert(list is System.Collections.IEnumerable,"Missing optional desktop dependency does not break window discovery");
-            Assert(desktopType.GetProperty("LastListingError")!.GetValue(desktop) is Exception,"Desktop dependency failure is retained for diagnostics");
+            Assert(list is System.Collections.IEnumerable,"Read-only desktop metadata works without initializing the private library");
+            Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Desktop listing never loads VirtualDesktop");
+            RunSearchSmoke(entry,context);
             return;
         }
 
@@ -52,6 +68,63 @@ internal static class Program
         };
         var property=generated.GetTypes().Single(t=>t.FullName=="GeneratedProbe.IGeneratedInterface").GetProperty("Desktop")!;
         Assert(ReferenceEquals(property.PropertyType.Assembly,library),"Generated COM assembly resolves the identical plugin dependency across contexts: "+mode);
+    }
+
+    private const string FixtureTitle="WindowFocusPackageFixture_8D6F";
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern nint GetProp(nint hwnd,string name);
+
+    private static void RunSearchSmoke(Type entry,AssemblyLoadContext context)
+    {
+        var app=new Application();
+        var psi=new ProcessStartInfo("dotnet"){UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true};
+        psi.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+        psi.ArgumentList.Add("--fixture");
+        using var fixture=Process.Start(psi) ?? throw new InvalidOperationException("Could not launch fixture");
+        try
+        {
+            var line=fixture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+            if(!long.TryParse(line,out var handle)||handle==0)throw new InvalidOperationException("Fixture window failed to initialize");
+            var hwnd=new nint(handle);
+            var plugin=(IAsyncPlugin)Activator.CreateInstance(entry)!;
+            try
+            {
+                var api=DispatchProxy.Create<IPublicAPI,HostApi>();
+                plugin.InitAsync(new PluginInitContext(new PluginMetadata(),api)).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+                List<Result> Query(string query)
+                {
+                    var q=new Query{ActionKeyword="wf",SearchTerms=query.Split(' ',StringSplitOptions.RemoveEmptyEntries)};
+                    typeof(Query).GetProperty(nameof(Query.Search))!.SetValue(q,query);
+                    return plugin.QueryAsync(q,CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+                }
+                var all=Query("");
+                Assert(all.Any(r=>r.Title=="Name or rename a window"),"Bare wf exposes a direct naming command");
+                var normal=Query(FixtureTitle).Single(r=>r.Title==FixtureTitle);
+                Assert(normal.SubTitle.Contains("Right-click / Ctrl+O: rename"),"Normal search explains the rename shortcut");
+                var menu=((IContextMenu)plugin).LoadContextMenus(normal);
+                Assert(menu.First().Title=="Name / rename window","Rename is the first context action even on an unmarked window");
+                var rename=Query("rename "+FixtureTitle).Single(r=>r.Title=="Rename: "+FixtureTitle);
+                Assert(rename.SubTitle.Contains("Enter to rename") && rename.AsyncAction is not null,"Direct rename results invoke the naming workflow");
+                Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Search and context menus leave foreign windows unmodified");
+                Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Real plugin search does not load the private desktop library");
+            }
+            finally{((IDisposable)plugin).Dispose();}
+        }
+        finally
+        {
+            if(!fixture.HasExited){fixture.Kill(true);fixture.WaitForExit(5000);}
+            app.Shutdown();
+        }
+    }
+
+    public class HostApi : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod,object?[]? args)
+        {
+            if(targetMethod?.Name=="LogException")Console.Error.WriteLine(string.Join(" ",args??Array.Empty<object>()));
+            var type=targetMethod?.ReturnType;
+            return type is not null && type.IsValueType?Activator.CreateInstance(type):null;
+        }
     }
 
     private static void Assert(bool value,string label)

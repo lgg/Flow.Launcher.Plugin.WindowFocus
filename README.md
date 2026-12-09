@@ -18,7 +18,8 @@ A [Flow Launcher](https://www.flowlauncher.com/) plugin for multi-monitor worksp
 
 - Search windows by title, app, custom name, group, monitor or virtual desktop
 - Assign private names and favorites to individual windows without changing their titles
-- Focus windows across desktops, restore minimized windows and recover off-screen windows
+- Focus windows, restore minimized windows and recover off-screen windows
+- Search across desktops; optional advanced actions switch or move between desktops
 - Move, center, preview, minimize, maximize, pin on top or close windows
 - Name monitors, switch to the previous window and launch supported new windows
 
@@ -37,7 +38,8 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 
 | Query | Action |
 | --- | --- |
-| `wf` | All open windows |
+| `wf` | Open windows and a direct naming command |
+| `wf rename` / `wf rename chrome` | Select a window and press Enter to name or rename it |
 | `wf chrome` | Search by app, title or alias |
 | `wf "Sub Router"` | Search for a phrase |
 | `wf named` / `wf favorites` | Named / favorite windows |
@@ -50,15 +52,15 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 | `wf new chrome` | Open a supported new application window |
 | `wf diagnostics` | Display local diagnostics |
 
-Press **Enter** to focus a window. Open its context menu to rename it, manage favorites or perform other actions. Monitor 1 is the primary display.
+Press **Enter** to focus a search result. To rename a window, right-click its result (default keyboard shortcut **Ctrl+O**) and select **Name / rename window**, or use `wf rename` and press Enter on the desired window. Monitor 1 is the primary display.
 
-- **Focus** — switch to the window without rearranging your workspace
-- **Bring here** — move it to the current desktop and cursor monitor
+- **Focus** — focus the window without rearranging your workspace
+- **Bring here** — center it on the cursor monitor; cross-desktop moves require advanced actions
 - **Recover** — restore and center it on a monitor without moving it to another desktop
 
 Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry or browser extension; administrator rights are not required.
 
-Window discovery and native actions run outside Flow Launcher's UI thread. Windows may restrict protected windows, foreground activation, previews or virtual desktop operations. If virtual desktop discovery is unavailable, ordinary window search still works; `wf diagnostics` shows the discovery status. Applications can also reject window placement requests. New-window support depends on the application.
+Search is read-only and uses a short-lived snapshot, with no background polling or private desktop API initialization. Advanced cross-desktop actions are off by default because they use undocumented Windows shell interfaces. Enable them explicitly in plugin settings only if needed. Windows and applications may restrict individual window actions. `wf diagnostics` shows scan counts, latency and desktop support.
 
 ## Development
 

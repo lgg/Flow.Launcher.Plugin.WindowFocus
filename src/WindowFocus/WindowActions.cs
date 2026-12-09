@@ -101,7 +101,7 @@ internal sealed class WindowActions
             }
             finally
             {
-                if((!center || failure is not null) && WindowIdentity.IsAlive(w.Key))
+                if((!center || failure is not null) && WindowIdentity.MatchesHandle(w.Key))
                 {
                     try
                     {

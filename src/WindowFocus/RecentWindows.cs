@@ -46,7 +46,8 @@ internal sealed class RecentWindows : IDisposable
     public OpenWindow? Previous(IReadOnlyList<OpenWindow> windows)
     {
         var active=Native.GetForegroundWindow();
-        var live=history.Select(k=>windows.FirstOrDefault(w=>(w.Key.Handle,w.Key.Pid,w.Key.Thread)==k)).OfType<OpenWindow>().ToArray();
+        var byIdentity=windows.GroupBy(w=>(w.Key.Handle,w.Key.Pid,w.Key.Thread)).ToDictionary(g=>g.Key,g=>g.First());
+        var live=history.Where(byIdentity.ContainsKey).Select(k=>byIdentity[k]).ToArray();
         return windows.Any(w=>w.Key.Handle==active)?live.FirstOrDefault(w=>w.Key.Handle!=active):live.Skip(1).FirstOrDefault();
     }
 

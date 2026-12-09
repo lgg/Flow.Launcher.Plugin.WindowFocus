@@ -31,8 +31,13 @@ internal static class NativeIdentityTests
             first = CreateWindowEx(0, "STATIC", "Window Focus identity test", 0x80000000, 0, 0, 100, 100, 0, 0, 0, 0);
             second = CreateWindowEx(0, "STATIC", "Window Focus identity test", 0x80000000, 0, 0, 100, 100, 0, 0, 0, 0);
             assert(first != 0 && second != 0, "Create native windows with identical titles");
-            var one = WindowIdentity.TryGet(first);
-            var two = WindowIdentity.TryGet(second);
+            var observed=WindowIdentity.TryGet(first);
+            assert(observed is {Marker:0,Started:>0} && Native.GetProp(first,Native.Marker)==0,"Observation never writes a window property");
+            assert(WindowIdentity.TryGet(first)==observed && Native.GetProp(first,Native.Marker)==0,"Repeated observation remains read-only");
+            var one=WindowIdentity.Bind(observed!);
+            var two=WindowIdentity.TryGet(second,mark:true);
+            assert(one is not null && one.SameWindow(observed!) && one.Marker>0,"Explicit binding promotes a read-only identity");
+            assert(WindowIdentity.IsAlive(observed!),"Existing read-only observation remains valid after explicit binding");
             assert(one is {Marker:>0} && two is {Marker:>0}, "Assign native identity markers");
             assert(one != two && one!.RecordKey != two!.RecordKey, "Identical titles do not share identity");
             assert(WindowIdentity.TryGet(first) == one, "Repeated enumeration retains the same live identity");
@@ -51,12 +56,16 @@ internal static class NativeIdentityTests
             var monitor=new WindowFocus.Monitor(1,"test-display",1,new Area(0,0,800,600),new Area(0,0,800,560),true);
             profiles.RenameMonitor(monitor,"Main");
             profiles.Options(false,true);
+            assert(!profiles.AdvancedDesktopActions,"Advanced desktop integration defaults to disabled");
+            profiles.SetAdvancedDesktopActions(true);
             profiles.Export(exported);
             var portable=new Profiles(exported);
+            assert(!portable.AdvancedDesktopActions,"Portable settings cannot enable advanced desktop operations");
             assert(portable.Get(one!).Alias=="" && portable.Get(two!).Alias=="","Portable settings exclude live aliases");
             assert(portable.MonitorName(monitor)=="M1 · Main" && !portable.PreferNamed && portable.CurrentOnly,"Portable settings retain monitor names and options");
             profiles.Options(true,false);
             profiles.Import(exported);
+            assert(profiles.AdvancedDesktopActions,"Import preserves explicit local advanced-desktop consent");
             assert(!profiles.PreferNamed && profiles.CurrentOnly && profiles.Get(one!).Alias=="Work","Import updates preferences without discarding live aliases");
             bool blocked=false;
             try { profiles.Export(path); } catch(InvalidOperationException) { blocked=true; }

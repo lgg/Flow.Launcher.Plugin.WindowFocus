@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 using WindowsDesktop;
 
@@ -6,7 +7,7 @@ namespace WindowFocus;
 
 internal sealed record DesktopInfo(Guid Id,int Number,string Name);
 
-internal sealed class DesktopService
+internal sealed class DesktopService : IDisposable
 {
     [ComImport,Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IManager
@@ -18,6 +19,24 @@ internal sealed class DesktopService
     private static IManager Manager => (IManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"),true)!)!;
     private const string RegistryPath=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
     private long nextInternalAttempt;
+    private VirtualDesktopBinding? binding;
+    public Exception? LastListingError {get;private set;}
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void EnsureBinding() => binding ??= new VirtualDesktopBinding(typeof(VirtualDesktop).Assembly);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IReadOnlyList<DesktopInfo> ListNative()
+    {
+        EnsureBinding();
+        return VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
+    }
+
+    public void Dispose()
+    {
+        binding?.Dispose();
+        binding=null;
+    }
     public string ListingStatus {get;private set;}="Not queried";
     public IReadOnlyList<DesktopInfo> List()
     {
@@ -25,13 +44,15 @@ internal sealed class DesktopService
         {
             try
             {
-                var list=VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
-                if(list.Length>0){ListingStatus="Shell desktop API";return list;}
+                var list=ListNative();
+                LastListingError=null;
+                if(list.Count>0){ListingStatus="Shell desktop API";return list;}
                 ListingStatus="Shell API returned no desktops; registry fallback";
                 nextInternalAttempt=Environment.TickCount64+10000;
             }
-            catch(Exception ex) when(ex is COMException or NotSupportedException or TypeInitializationException or InvalidOperationException or System.Reflection.TargetInvocationException or TypeLoadException or InvalidCastException)
+            catch(Exception ex) when(ex is not OutOfMemoryException and not AccessViolationException and not StackOverflowException)
             {
+                LastListingError=ex;
                 nextInternalAttempt=Environment.TickCount64+10000;
                 ListingStatus=$"Registry fallback ({ex.GetType().Name})";
             }
@@ -111,7 +132,14 @@ internal sealed class DesktopService
                 throw new InvalidOperationException("Windows could not identify the virtual desktop for this hidden window.");
             return;
         }
-        var target=VirtualDesktop.FromHwnd(h) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
+        SwitchNative(key);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void SwitchNative(Identity key)
+    {
+        EnsureBinding();
+        var target=VirtualDesktop.FromHwnd(Require(key)) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
         Require(key);
         target.Switch();
         for(int i=0;i<20;i++)
@@ -125,6 +153,13 @@ internal sealed class DesktopService
     {
         var h=Require(key);
         if(Identify(h).Current==true) return;
+        BringNative(key);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void BringNative(Identity key)
+    {
+        EnsureBinding();
         var target=VirtualDesktop.Current;
         VirtualDesktop.MoveToDesktop(Require(key),target);
         for(int i=0;i<20;i++){if(Identify(Require(key)).Current==true)return;Thread.Sleep(25);}
@@ -132,6 +167,14 @@ internal sealed class DesktopService
     }
     public void Move(Identity key,Guid id)
     {
+        Require(key);
+        MoveNative(key,id);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void MoveNative(Identity key,Guid id)
+    {
+        EnsureBinding();
         var target=VirtualDesktop.GetDesktops().FirstOrDefault(d=>d.Id==id) ?? throw new InvalidOperationException("The desktop no longer exists.");
         if(VirtualDesktop.IsPinnedWindow(Require(key))) throw new InvalidOperationException("This window is pinned to every desktop.");
         VirtualDesktop.MoveToDesktop(Require(key),target);

@@ -1,9 +1,10 @@
 # Windows integration verification
 
-Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core, native HWND/settings and STA worker tests do not substitute for these interactive tests.
+Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core, native HWND/settings, STA worker and isolated package loading tests do not substitute for these interactive tests.
 
 | Scenario | Expected behavior |
 | --- | --- |
+| Fresh installation | Start Flow Launcher with the extracted release ZIP; `wf` lists windows and `wf diagnostics` reports desktop discovery without assembly load errors |
 | Two Chrome windows with identical titles | Assign different aliases; switch tabs and restart Flow; aliases remain attached to the original live windows |
 | Identical titles and aliases | Both results have independent Flow history keys and target the correct window |
 | Close one named window and open another | New window must not inherit the previous name |
@@ -28,4 +29,4 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
 | Malformed settings | Original is preserved on next successful write, and error is displayed |
 
-Release gate: core tests and package build must pass. Record actual interactive verification separately; do not mark it as passed without testing.
+Release gate: core tests, package build and isolated installed-package dependency tests must pass. Record actual interactive verification separately; do not mark it as passed without testing.

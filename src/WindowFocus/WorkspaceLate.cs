@@ -10,7 +10,8 @@ internal sealed partial class WorkspaceService
         var preset=state.Presets.FirstOrDefault(p=>p.Id==id&&p.Revision==revision&&p.Late!=LatePolicy.Manual);
         if(preset is null)return Array.Empty<LateSuggestion>();
         var plan=WorkspacePlanner.Plan(state,preset,data.Displays,Live(data));
-        return plan.Placements.Where(p=>p.ZoneId.HasValue&&!state.LateHandled.Contains(p.Key.RecordKey))
+        var handled=state.LateHandled.ToHashSet(StringComparer.Ordinal);
+        return plan.Placements.Where(p=>p.ZoneId.HasValue&&!handled.Contains(p.Key.RecordKey))
             .Select(p=>new LateSuggestion(p.ProfileId,p.Key,p.ZoneId!.Value)).ToArray();
     }
     public IReadOnlyList<LateSuggestion> LateSuggestions()=>Suggestions(Read());

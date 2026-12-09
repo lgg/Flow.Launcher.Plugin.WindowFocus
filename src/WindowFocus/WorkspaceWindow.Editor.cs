@@ -41,6 +41,7 @@ internal sealed partial class WorkspaceWindow
             if(i>=0)await Edit(preset with{Focus=i==0?null:assigned[i-1]});
         });
         Label(right,"Monitor and zone",17);
+        Add(right,"Select monitor",()=>{var displays=MapDisplays();int i=Pick("Select monitor","Choose a monitor to edit.",displays.Select(d=>d.Name).ToArray());if(i>=0){monitorId=displays[i].Id;zoneId=null;RenderMap();RenderProperties();}return Task.CompletedTask;});
         var display=MapDisplays().FirstOrDefault(d=>d.Id==monitorId);
         if(display is null){Label(right,"Select a monitor or zone on the map.");return;}
         Label(right,display.Name);
@@ -51,6 +52,7 @@ internal sealed partial class WorkspaceWindow
         Choice(right,"Snap freeform to grid",new[]{false,true},layout.Snap,next=>ReplaceLayout(layout with{Snap=next}));
         Add(right,"Grid rows / columns / proportions",()=>GridEdit(layout));
         Add(right,"Create freeform zone",()=>ReplaceLayout(layout with{Mode=LayoutMode.Freeform,Zones=layout.Zones.Append(new(Guid.NewGuid(),new(.2,.2,.6,.6),new())).ToList()}));
+        Add(right,"Select zone",()=>{int i=Pick("Select zone","Choose a zone using the keyboard or mouse.",layout.Zones.Select(z=>z.Stack.Count+" windows · "+z.Rect).ToArray());if(i>=0){zoneId=layout.Zones[i].Id;RenderMap();RenderProperties();}return Task.CompletedTask;});
         var zone=layout.Zones.FirstOrDefault(z=>z.Id==zoneId);
         if(zone is null)return;
         Label(right,$"Zone · {zone.Stack.Count} windows");
@@ -77,7 +79,7 @@ internal sealed partial class WorkspaceWindow
         {
             if(!DialogTheme.Message("Discard current draft","Switching presets discards the current autosaved draft. Save it first to keep its changes.",dark,true)){Render();return;}
             Guid id=draft.Preset.Id;
-            await worker.RunAsync(()=>service.Discard(id),Token);draft=null;
+            await worker.RunAsync(()=>service.Discard(id),Token);draft=null;changed();
         }
         selected=preset;zoneId=null;undoEdits.Clear();redoEdits.Clear();Render();
     }
@@ -96,7 +98,7 @@ internal sealed partial class WorkspaceWindow
     private async Task StartDraft(WorkspacePreset preset)
     {
         await worker.RunAsync(()=>service.Draft(preset,0,data.Displays),Token);
-        draft=new(preset,0);selected=null;zoneId=null;undoEdits.Clear();redoEdits.Clear();await Refresh();
+        draft=new(preset,0);selected=null;zoneId=null;undoEdits.Clear();redoEdits.Clear();changed();await Refresh();
     }
     private async Task Capture()
     {
@@ -133,7 +135,7 @@ internal sealed partial class WorkspaceWindow
             undoEdits.Push(current);redoEdits.Clear();
             if(undoEdits.Count>100){var keep=undoEdits.Take(100).Reverse().ToArray();undoEdits.Clear();foreach(var p in keep)undoEdits.Push(p);}
         }
-        draft=new(next,revision);data=data with{State=await worker.RunAsync(service.State,Token)};Render();
+        draft=new(next,revision);data=data with{State=await worker.RunAsync(service.State,Token)};changed();Render();
     }
     private async Task EditHistory(bool undo)
     {
@@ -170,7 +172,7 @@ internal sealed partial class WorkspaceWindow
     private async Task UndoApply()
     {
         if(!DialogTheme.Message("Undo last Apply","Restore the verified original windows and placements?",dark,true))return;
-        var errors=await worker.RunAsync(service.Undo,Token);
+        var errors=await worker.RunAsync(()=>service.Undo(Token),Token);
         changed();await Refresh();
         if(!closed)DialogTheme.Message("Undo",errors.Count==0?"Verified windows restored.":string.Join("\n",errors),dark);
     }

@@ -10,7 +10,7 @@ internal sealed class WindowActions
     public WindowActions(DesktopService desktops,Profiles? profiles=null){this.desktops=desktops;this.profiles=profiles;}
     public OpenWindow BindAllowed(OpenWindow window)
     {
-        if(profiles is not null)
+        if(profiles is not null&&profiles.IgnoreRules.Count>0)
         {
             var current=WindowIdentity.TryGet(window.Key.Handle);
             if(current is null||!current.SameWindow(window.Key)||(window.Key.Marker!=0&&current.Marker!=window.Key.Marker))
@@ -22,7 +22,7 @@ internal sealed class WindowActions
     }
     public static OpenWindow Bind(OpenWindow w)
     {
-        if(w.Key.Marker!=0){if(!WindowIdentity.MatchesHandle(w.Key))throw new InvalidOperationException("The selected window has closed. Search again.");return w;}
+        if(w.Key.Marker!=0){if(!WindowIdentity.IsAlive(w.Key))throw new InvalidOperationException("The selected window has closed. Search again.");return w;}
         if(!WindowIdentity.IsAlive(w.Key) || !string.Equals(Native.Title(w.Key.Handle),w.Title,StringComparison.Ordinal))
             throw new InvalidOperationException("The selected window changed. Search again.");
         var key=WindowIdentity.Bind(w.Key) ?? throw new InvalidOperationException("This window cannot be safely identified. It may be elevated or closed.");
@@ -30,7 +30,7 @@ internal sealed class WindowActions
     }
     public static nint Check(OpenWindow w)
     {
-        if(w.Key.Marker==0 || !WindowIdentity.MatchesHandle(w.Key)) throw new InvalidOperationException("The selected window has closed, changed, or cannot be safely identified. Search again; elevated windows may restrict access.");
+        if(w.Key.Marker==0 || !WindowIdentity.IsAlive(w.Key)) throw new InvalidOperationException("The selected window has closed, changed, or cannot be safely identified. Search again; elevated windows may restrict access.");
         return w.Key.Handle;
     }
     public void Focus(OpenWindow w)

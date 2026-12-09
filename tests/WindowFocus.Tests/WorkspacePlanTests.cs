@@ -22,7 +22,7 @@ internal static class WorkspacePlanTests
             new LayoutWindow(third,"primary",bounds,true,true,false,false,false,false)};
         var plan=WorkspacePlanner.Plan(state,preset,displays,windows);
         assert(plan.Placements.Count==2&&plan.Placements[0].ProfileId==b.Id&&plan.Placements[1].ProfileId==a.Id,"Stack bottom-to-top, ignored outsider untouched");
-        assert(plan.Placements.All(p=>p.Target==work&&p.Raise),"Stack shares target rectangle");
+        assert(plan.Placements.All(p=>p.Target==work)&&plan.Placements[1].Raise&&plan.Placements[1].Peers!.SequenceEqual(new[]{second}),"Stack shares target rectangle");
         var missing=WorkspacePlanner.Plan(state,preset,Array.Empty<DisplayReference>(),windows);
         assert(missing.Placements.Count==0&&missing.Skipped.Count==2,"Missing display safely skipped");
         var adapter=new Fake(bounds,second);

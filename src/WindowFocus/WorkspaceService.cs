@@ -85,7 +85,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         foreach(var display in data.Displays)
         {
             var zones=new List<Zone>();
-            foreach(var w in data.Windows.Where(w=>w.CurrentDesktop==true&&w.Monitor?.StableId==display.Id&&!data.Ignored(w)))
+            foreach(var w in data.Windows.Where(w=>w.CurrentDesktop==true&&w.Monitor?.LayoutId==display.Id&&!data.Ignored(w)))
             {
                 var profile=data.Profile(w);
                 if(profile is null||w.Key.Started<=0||!w.Bounds.Intersect(display.Work).Valid)continue;
@@ -184,7 +184,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var data=Read();
         new WorkspaceNative(desktops,profiles,data.Displays).Focus(w.Key);
     }
-    private static LayoutWindow[] Live(WorkspaceInventory data)=>data.Windows.Select(w=>new LayoutWindow(w.Key,w.Monitor?.StableId,w.Bounds,
+    private static LayoutWindow[] Live(WorkspaceInventory data)=>data.Windows.Select(w=>new LayoutWindow(w.Key,w.Monitor?.LayoutId,w.Bounds,
         w.CurrentDesktop==true,data.Ignored(w),w.Key.Started<=0,w.Minimized,w.Maximized,w.Topmost)).ToArray();
     public LayoutPlan Preview(Guid id,long revision)
     {
@@ -199,16 +199,17 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
         var created=DateTimeOffset.UtcNow;
         if(token.IsCancellationRequested)return new(Array.Empty<PlacementResult>(),true);
-        profiles.EditWorkspace(state=>{
-            RequirePreset(state,id,revision);
-            ClearActive(state);
-            state.Undo=null;
-        });
+        bool began=false;
         void Persist(IReadOnlyList<PlacementSnapshot> snapshots)
         {
-            if(preset.Undo)profiles.EditWorkspace(s=>s.Undo=snapshots.Count==0?null:new(created,snapshots.ToList()));
+            profiles.EditWorkspace(s=>{
+                if(!began){RequirePreset(s,id,revision);ClearActive(s);s.Undo=null;}
+                if(preset.Undo)s.Undo=snapshots.Count==0?null:new(created,snapshots.ToList());
+            });
+            began=true;
         }
         var report=WorkspaceExecution.Apply(plan,adapter,Persist,token);
+        if(report.Canceled&&!began)return report;
         var applied=report.Results.Where(r=>r.Status=="Applied").Select(r=>r.ProfileId).ToHashSet();
         if(!report.Canceled&&preset.Focus is { } focus&&applied.Contains(focus))
         {
@@ -217,13 +218,15 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             {report=new(report.Results.Append(new(focus,"Failed",ex.Message)).ToArray(),false);}
         }
         profiles.EditWorkspace(state=>{
+            if(!began){ClearActive(state);state.Undo=null;}
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
             state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
             state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Where(z=>z.Active.HasValue).ToDictionary(z=>z.Id,z=>z.Active!.Value);
         });
         return report;
     }
-    public IReadOnlyList<string> Undo()
+    public IReadOnlyList<string> Undo()=>Undo(CancellationToken.None);
+    public IReadOnlyList<string> Undo(CancellationToken token)
     {
         var data=Read();
         if(data.State.Undo is not { } undo)return new[]{"No undo snapshot is available."};
@@ -231,7 +234,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             throw new InvalidOperationException("Undo has expired.");
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
         profiles.EditWorkspace(ClearActive);
-        return WorkspaceExecution.Undo(undo.Windows,adapter,remaining=>profiles.EditWorkspace(s=>s.Undo=remaining.Count==0?null:undo with{Windows=remaining.ToList()}));
+        return WorkspaceExecution.Undo(undo.Windows,adapter,remaining=>profiles.EditWorkspace(s=>s.Undo=remaining.Count==0?null:undo with{Windows=remaining.ToList()}),token);
     }
     public Guid Stack(int direction,Identity? previous=null,Guid? selectedZone=null)
     {
@@ -253,7 +256,9 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var key=Identity.TryParse(state.Profiles.Single(p=>p.Id==next).Binding!,out var value)?value:null;
         if(key is null)throw new InvalidOperationException("Window binding is invalid.");
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
-        adapter.Raise(key);
+        var peers=data.Windows.Where(w=>available.Any(id=>state.Profiles.First(p=>p.Id==id).Binding==w.Key.RecordKey)).ToArray();
+        if(peers.Select(w=>w.Topmost).Distinct().Count()>1)throw new InvalidOperationException("Mixed always-on-top stack cannot be reordered safely.");
+        adapter.Raise(key,peers.Where(w=>w.Key!=key).Select(w=>w.Key).ToArray());
         profiles.EditWorkspace(s=>s.SessionStacks[zone.Id]=next);
         return next;
     }

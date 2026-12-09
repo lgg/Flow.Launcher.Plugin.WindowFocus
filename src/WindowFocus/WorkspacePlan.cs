@@ -4,7 +4,7 @@ namespace WindowFocus;
 
 internal sealed record LayoutWindow(Identity Key,string? MonitorId,Area Bounds,bool Current,bool Ignored,bool Restricted,
     bool Minimized,bool Maximized,bool Topmost);
-internal sealed record LayoutPlacement(Guid ProfileId,Identity Key,string MonitorId,Area Target,bool Minimize,Guid? ZoneId,bool Raise);
+internal sealed record LayoutPlacement(Guid ProfileId,Identity Key,string MonitorId,Area Target,bool Minimize,Guid? ZoneId,bool Raise,IReadOnlyList<Identity>? Peers=null);
 internal sealed record LayoutNotice(Guid ProfileId,string Reason);
 internal sealed record LayoutPlan(IReadOnlyList<LayoutPlacement> Placements,IReadOnlyList<LayoutNotice> Skipped);
 internal static class WorkspacePlanner
@@ -41,8 +41,11 @@ internal static class WorkspacePlanner
                 }
                 var ordered=members.OrderBy(m=>m.Id==zone.Active).ToArray();
                 bool mixed=ordered.Select(m=>m.Window.Topmost).Distinct().Count()>1;
-                foreach(var member in ordered)
-                    placements.Add(new(member.Id,member.Window.Key,display.Id,target,false,zone.Id,!mixed));
+                for(int i=0;i<ordered.Length;i++)
+                {
+                    var member=ordered[i];
+                    placements.Add(new(member.Id,member.Window.Key,display.Id,target,false,zone.Id,!mixed&&i>0,ordered.Take(i).Select(m=>m.Window.Key).ToArray()));
+                }
                 if(mixed)skipped.Add(new(zone.Active??zone.Stack[^1],"Mixed always-on-top stack: z-order cannot safely be guaranteed"));
             }
         }
@@ -113,7 +116,6 @@ internal static class WorkspaceExecution
             try{originals.Add((placement,native.Capture(placement)));}
             catch(Exception ex) when(IsExpected(ex)){results.Add(new(placement.ProfileId,"Failed",ex.Message));}
         }
-        persistUndo(undo);
         foreach(var (placement,before) in originals)
         {
             if(token.IsCancellationRequested)return new(results,true);
@@ -140,16 +142,17 @@ internal static class WorkspaceExecution
         }
         return new(results,false);
     }
-    public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist)
+    public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist,CancellationToken token=default)
     {
         var errors=new List<string>();
         var remaining=snapshots.ToList();
         foreach(var snapshot in snapshots.Reverse())
         {
+            if(token.IsCancellationRequested){errors.Add("Undo canceled; remaining snapshot preserved.");break;}
             try{native.Restore(snapshot);remaining.Remove(snapshot);persist(remaining);}
             catch(Exception ex) when(IsExpected(ex)){errors.Add(ex.Message);}
         }
         return errors;
     }
-    private static bool IsExpected(Exception ex)=>ex is InvalidOperationException or System.ComponentModel.Win32Exception or InvalidDataException or UnauthorizedAccessException;
+    private static bool IsExpected(Exception ex)=>ex is InvalidOperationException or System.ComponentModel.Win32Exception or InvalidDataException or UnauthorizedAccessException or ArgumentException;
 }

@@ -15,12 +15,11 @@ internal static class WorkspaceMatching
         foreach(var p in profiles)
             if(p.Binding is not null&&byKey.TryGetValue(p.Binding,out var found)&&found.Length==1&&reserved.Add(p.Binding))
                 exact.Add(p.Id,found[0].Key);
+        var candidates=windows.Where(w=>!reserved.Contains(w.Key.RecordKey)&&w.Key.Started>0)
+            .GroupBy(w=>(w.Application.ToUpperInvariant(),w.WindowClass)).ToDictionary(g=>g.Key,g=>g.Select(w=>w.Key).Distinct().ToArray());
         return profiles.Select(p=>new BindingResolution(p.Id,exact.GetValueOrDefault(p.Id),
             exact.ContainsKey(p.Id)||string.IsNullOrWhiteSpace(p.Application)||string.IsNullOrWhiteSpace(p.WindowClass)
-                ?Array.Empty<Identity>():windows.Where(w=>!reserved.Contains(w.Key.RecordKey)&&w.Key.Started>0
-                    &&string.Equals(p.Application,w.Application,StringComparison.OrdinalIgnoreCase)
-                    &&string.Equals(p.WindowClass,w.WindowClass,StringComparison.Ordinal))
-                .Select(w=>w.Key).Distinct().ToArray())).ToArray();
+                ?Array.Empty<Identity>():candidates.GetValueOrDefault((p.Application.ToUpperInvariant(),p.WindowClass))??Array.Empty<Identity>())).ToArray();
     }
     public static void Bind(WorkspaceState state,Guid profileId,WindowEvidence window)
     {

@@ -34,8 +34,7 @@ internal sealed class Profiles
                     var migrated=Clone();
                     migrated.Workspace=new WorkspaceState();
                     foreach(var entry in migrated.Profiles)
-                        if(Identity.TryParse(entry.Key,out var key)&&key is not null)
-                            migrated.Workspace.Profiles.Add(new(Guid.NewGuid(),entry.Value,entry.Key));
+                        migrated.Workspace.Profiles.Add(new(Guid.NewGuid(),entry.Value,Identity.TryParse(entry.Key,out _)?entry.Key:null));
                     migrated.Workspace.Validate();
                     string backup=path+".v1.bak";
                     if(!File.Exists(backup))File.Copy(path,backup);
@@ -70,7 +69,7 @@ internal sealed class Profiles
     {
         if(m is null) return "Monitor ?";
         var current=Volatile.Read(ref state);
-        return current.MonitorNames.TryGetValue(m.Device,out var n)?$"M{m.Number} · {n}":$"M{m.Number}";
+        return (m.StableId is not null&&current.MonitorNames.TryGetValue(m.StableId,out var n)||current.MonitorNames.TryGetValue(m.Device,out n))?$"M{m.Number} · {n}":$"M{m.Number}";
     }
     public bool PreferNamed => Volatile.Read(ref state).PreferNamed;
     public bool CurrentOnly => Volatile.Read(ref state).CurrentOnly;
@@ -103,7 +102,9 @@ internal sealed class Profiles
         lock(gate)
         {
             var next=Clone();
-            if(string.IsNullOrWhiteSpace(name)) next.MonitorNames.Remove(m.Device); else next.MonitorNames[m.Device]=name.Trim();
+            string key=m.StableId??m.Device;
+            if(m.StableId is not null)next.MonitorNames.Remove(m.Device);
+            if(string.IsNullOrWhiteSpace(name)) next.MonitorNames.Remove(key); else next.MonitorNames[key]=name.Trim();
             Commit(next);
         }
     }
@@ -147,7 +148,7 @@ internal sealed class Profiles
         get
         {
             var ws=Volatile.Read(ref state).Workspace;
-            if(ws is null||ws.ActivePreset is not { } id||ws.ActiveRevision is not { } rev||ws.LatePaused)return null;
+            if(ws is null||ws.ActivePreset is not { } id||ws.ActiveRevision is not { } rev||ws.LatePaused||ws.Draft is not null)return null;
             var preset=ws.Presets.FirstOrDefault(p=>p.Id==id&&p.Revision==rev);
             return preset is null||preset.Late==LatePolicy.Manual?null:(id,rev,preset.Late);
         }
@@ -168,6 +169,7 @@ internal sealed class Profiles
             bool changed=state.Workspace is null||!state.Workspace.Profiles.SequenceEqual(workspace.Profiles);
             if(changed)next.Profiles=workspace.Profiles.Where(p=>p.Binding is not null && p.Details!=new Profile())
                 .ToDictionary(p=>p.Binding!,p=>p.Details);
+            next.Workspace=CopyWorkspace(workspace);
             Commit(next,changed);
         }
     }

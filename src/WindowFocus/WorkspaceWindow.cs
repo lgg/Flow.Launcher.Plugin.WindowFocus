@@ -38,7 +38,7 @@ internal sealed partial class WorkspaceWindow : Window
     private readonly List<ColumnDefinition> panels=new();
     private CancellationTokenSource? operation;
     private bool closed,busy,dark,highContrast;
-    private bool leftVisible=true,rightVisible=true;
+    private bool leftVisible=true,rightVisible=true,showLive;
     private double zoom=1;
     private Point dragStart;
     private string inventoryFilter="All";
@@ -59,6 +59,7 @@ internal sealed partial class WorkspaceWindow : Window
         Add(toolbar,"Left panel",()=>{leftVisible=!leftVisible;ResizePanels();return Task.CompletedTask;});
         Add(toolbar,"Properties",()=>{rightVisible=!rightVisible;ResizePanels();return Task.CompletedTask;});
         Add(toolbar,"Zoom −",()=>{zoom=Math.Max(.3,zoom/1.2);RenderMap();return Task.CompletedTask;});
+        Add(toolbar,"Live / layout",()=>{showLive=!showLive;RenderMap();status.Text=showLive?"Live window positions (read-only)":"Saved / draft layout";return Task.CompletedTask;});
         Add(toolbar,"Fit",()=>{zoom=1;RenderMap();return Task.CompletedTask;});
         Add(toolbar,"Zoom +",()=>{zoom=Math.Min(5,zoom*1.2);RenderMap();return Task.CompletedTask;});
         cancel.Click+=(_,_)=>operation?.Cancel();toolbar.Children.Add(cancel);
@@ -92,7 +93,7 @@ internal sealed partial class WorkspaceWindow : Window
             zoom=Math.Clamp(zoom*(e.Delta>0?1.15:1/1.15),.3,5);RenderMap();e.Handled=true;
         };
         PreviewKeyDown+=async (_,e)=>{
-            if((Keyboard.Modifiers&ModifierKeys.Control)!=0&&e.Key is Key.Z or Key.Y)
+            if((Keyboard.Modifiers&ModifierKeys.Control)!=0&&Keyboard.FocusedElement is not TextBox&&(e.Key is Key.Z or Key.Y))
             {e.Handled=true;await Safe(()=>EditHistory(e.Key==Key.Z));}
         };
         SourceInitialized+=(_,_)=>{
@@ -128,10 +129,10 @@ internal sealed partial class WorkspaceWindow : Window
         view=section;inventoryFilter=section switch{"Inbox"=>"Inbox","Ignored"=>"Ignored","Unnamed"=>"Unnamed",_=>"All"};
         Render();
     }
-    public async Task Reopen(string section,Guid? presetId=null,Identity? window=null)
+    public async Task Reopen(string section,Guid? presetId=null,Identity? window=null,WorkspaceInventory? fresh=null)
     {
         await Safe(async ()=>{
-            await Refresh(false);
+            if(fresh is null)await Refresh(false);else data=fresh;
             if(presetId is { } id&&data.State.Presets.FirstOrDefault(p=>p.Id==id) is { } preset)await Select(preset);
             Navigate(section);
             if(window is not null)
@@ -264,7 +265,7 @@ internal sealed partial class WorkspaceWindow : Window
         if(closed)return;canvas.Children.Clear();var displays=MapDisplays();
         if(displays.Count==0)
         {
-            canvas.Width=400;canvas.Height=200;canvas.Children.Add(new TextBlock{Text="No displays with a verified device identity. Refresh after connecting a display.",TextWrapping=TextWrapping.Wrap,Width=360,Margin=new Thickness(10)});return;
+            canvas.Width=400;canvas.Height=200;canvas.Children.Add(new TextBlock{Text="No connected displays. Refresh after connecting a display.",TextWrapping=TextWrapping.Wrap,Width=360,Margin=new Thickness(10)});return;
         }
         int minX=displays.Min(d=>d.Bounds.Left),minY=displays.Min(d=>d.Bounds.Top),maxX=displays.Max(d=>d.Bounds.Right),maxY=displays.Max(d=>d.Bounds.Bottom);
         double width=Math.Max(1,maxX-minX),height=Math.Max(1,maxY-minY);
@@ -277,15 +278,15 @@ internal sealed partial class WorkspaceWindow : Window
             var border=new Border{Width=display.Bounds.Width*scale,Height=display.Bounds.Height*scale,BorderThickness=new Thickness(2),BorderBrush=Outline(monitorId==display.Id),Background=Fill(false),AllowDrop=true};
             Canvas.SetLeft(border,x);Canvas.SetTop(border,y);
             border.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;RenderProperties();e.Handled=true;};
-            border.Drop+=async (_,e)=>{if(e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>DropOnMonitor(display,row));}};
+            border.Drop+=async (_,e)=>{if(!showLive&&e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>DropOnMonitor(display,row));}};
             canvas.Children.Add(border);
             var label=new TextBlock{Text=$"{display.Name} · {display.Bounds.Width}×{display.Bounds.Height}"+(offline?" · offline":""),FontWeight=FontWeights.SemiBold,IsHitTestVisible=false,FontSize=11};
-            Canvas.SetLeft(label,x+5);Canvas.SetTop(label,y+3);canvas.Children.Add(label);
+            Canvas.SetLeft(label,x+5);Canvas.SetTop(label,y+3);Panel.SetZIndex(label,1000);canvas.Children.Add(label);
             double wx=x+(display.Work.Left-display.Bounds.Left)*scale,wy=y+(display.Work.Top-display.Bounds.Top)*scale,ww=display.Work.Width*scale,wh=display.Work.Height*scale;
-            var layout=Current?.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
+            var layout=showLive?null:Current?.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
             if(layout is null)
             {
-                foreach(var window in data.Windows.Where(w=>w.Monitor?.StableId==display.Id&&!data.Ignored(w)&&w.CurrentDesktop==true&&w.Bounds.Intersect(display.Work).Valid).Reverse())
+                foreach(var window in data.Windows.Where(w=>w.Monitor?.LayoutId==display.Id&&!data.Ignored(w)&&w.CurrentDesktop==true&&w.Bounds.Intersect(display.Work).Valid).Reverse())
                 {
                     var rect=NormalRect.Capture(window.Bounds,display.Work);
                     var live=new Border{BorderBrush=Outline(false),BorderThickness=new Thickness(1),Background=Fill(false),Width=Math.Max(1,rect.Width*ww),Height=Math.Max(1,rect.Height*wh),IsHitTestVisible=false,

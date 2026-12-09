@@ -5,7 +5,7 @@ namespace WindowFocus;
 internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,IReadOnlyList<DisplayReference> expected) : IWorkspacePlacement
 {
     internal static IReadOnlyList<DisplayReference> Displays(IReadOnlyList<Monitor> monitors,Profiles profiles) =>
-        monitors.Where(m=>m.StableId is not null).Select(m=>new DisplayReference(m.StableId!,profiles.MonitorName(m),m.Bounds,m.Work,m.Primary)).ToArray();
+        monitors.Select(m=>new DisplayReference(m.LayoutId,profiles.MonitorName(m)+(m.StableId is null?" · session-only":""),m.Bounds,m.Work,m.Primary,m.StableId is not null)).ToArray();
 
     private nint Require(Identity key)
     {
@@ -28,7 +28,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     private Monitor RequireMonitor(string id)
     {
         var current=WindowRegistry.Monitors();
-        var live=current.FirstOrDefault(m=>m.StableId==id);
+        var live=current.FirstOrDefault(m=>m.LayoutId==id);
         var original=expected.SingleOrDefault(m=>m.Id==id);
         if(live is null||original is null||live.Work!=original.Work||live.Bounds!=original.Bounds)
             throw new InvalidOperationException("Display topology changed. Refresh and retry.");
@@ -36,6 +36,12 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     }
     private static Identity Parse(string value)=>Identity.TryParse(value,out var key)&&key is not null?key:
         throw new InvalidDataException("Invalid snapshot window identity.");
+    private static int ZIndex(nint handle)
+    {
+        int z=0;var cursor=handle;
+        while(z<10000&&(cursor=Native.GetWindow(cursor,3))!=0)z++;
+        return z;
+    }
     private static string? Previous(nint handle)
     {
         var h=Native.GetWindow(handle,3);
@@ -50,13 +56,12 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=!minimized&&Native.IsZoomed(h);
             var source=WindowRegistry.Monitors().FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
-            if(source is null||source.StableId is not { } id)throw new InvalidOperationException("The original monitor has no verified identity.");
+            if(source is null)throw new InvalidOperationException("The original monitor is unavailable.");
+            string id=source.LayoutId;
             RequireMonitor(id);
             var bounds=Native.NormalBounds(h);
             if(!bounds.Valid)throw new InvalidOperationException("Original window placement is unavailable.");
-            int z=0;var cursor=h;
-            while(z<10000&&(cursor=Native.GetWindow(cursor,3))!=0)z++;
-            snapshot=new(placement.Key.RecordKey,id,bounds,minimized,maximized,z,(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,Previous(h),source.Work);
+            snapshot=new(placement.Key.RecordKey,id,bounds,minimized,maximized,ZIndex(h),(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,Previous(h),source.Work);
         });
         return snapshot??throw new InvalidOperationException("Original placement unavailable.");
     }
@@ -64,7 +69,8 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     {
         RequireMonitor(placement.MonitorId);
         if(placement.Minimize){Show(placement.Key,7,()=>Native.IsIconic(placement.Key.Handle));return;}
-        Position(placement.Key,placement.MonitorId,placement.Target,placement.Raise);
+        Position(placement.Key,placement.MonitorId,placement.Target,false);
+        if(placement.Raise)Raise(placement.Key,placement.Peers);
     }
     private void Show(Identity key,int command,Func<bool> success)
     {
@@ -83,12 +89,12 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         }
         throw new InvalidOperationException(error);
     }
-    private void Position(Identity key,string monitorId,Area target,bool raise)
+    private void Position(Identity key,string monitorId,Area target,bool raise,bool original=false)
     {
         Native.InPhysicalPixels(()=>{
             var monitor=RequireMonitor(monitorId);
             var h=Require(key);
-            if(!target.Valid||target.Intersect(monitor.Work)!=target)throw new InvalidOperationException("The target is outside the verified work area.");
+            if(!target.Valid||(original?!target.Intersect(monitor.Work).Valid:target.Intersect(monitor.Work)!=target))throw new InvalidOperationException("The target is outside the verified work area.");
             if(Native.IsIconic(h)||Native.IsZoomed(h))
                 Show(key,4,()=>!Native.IsIconic(h)&&!Native.IsZoomed(h));
             RequireMonitor(monitorId);Require(key);
@@ -107,7 +113,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Native.InPhysicalPixels(()=>{
             var h=Require(key);
             changed=Native.NormalBounds(h)!=before.Bounds||Native.IsIconic(h)!=before.Minimized||
-                (!Native.IsIconic(h)&&Native.IsZoomed(h))!=before.Maximized||Previous(h)!=before.PreviousBinding;
+                (!Native.IsIconic(h)&&Native.IsZoomed(h))!=before.Maximized||Previous(h)!=before.PreviousBinding||ZIndex(h)!=before.ZOrder;
         });
         return changed;
     }
@@ -119,21 +125,19 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         var h=Require(key);
         if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=before.Topmost)
             throw new InvalidOperationException("Always-on-top state changed since the layout was applied.");
-        if(before.Bounds.Intersect(monitor.Work)!=before.Bounds)
-            throw new InvalidOperationException("Original placement is outside the current work area; manual restore required.");
-        Position(key,before.MonitorId,before.Bounds,false);
+        if(!before.Bounds.Intersect(monitor.Work).Valid)
+            throw new InvalidOperationException("Original placement is outside the current monitor; manual restore required.");
+        Position(key,before.MonitorId,before.Bounds,false,true);
         if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
         if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
         if(before.PreviousBinding is { } previous)
         {
             var other=Parse(previous);
-            if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)
-            {
-                Require(key);
-                Native.Require(Native.SetWindowPos(h,other.Handle,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to restore stack order.");
-                Wait(key,()=>Native.GetWindow(h,3)==other.Handle,"Original stack order was not restored.");
-            }
+            if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)Below(key,other);
+            else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original stack neighbor is unavailable.");
         }
+        else if(before.ZOrder==0)Raise(key);
+        else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original z-order cannot be verified.");
     }
     public void Below(Identity key,Identity active)
     {
@@ -144,12 +148,20 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Native.Require(Native.SetWindowPos(h,after,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to order late stack member.");
         Wait(key,()=>Native.GetWindow(h,3)==after,"The late window could not be placed beneath the active member.");
     }
-    public void Raise(Identity key)
+    public void Raise(Identity key,IReadOnlyList<Identity>? peers=null)
     {
         var h=Require(key);
         if(Native.IsIconic(h))Show(key,4,()=>!Native.IsIconic(h));
         Require(key);
+        bool top=(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0;
         Native.Require(Native.SetWindowPos(h,0,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to raise stack member.");
+        var verified=(peers??Array.Empty<Identity>()).Where(WindowIdentity.IsAlive).Select(p=>p.Handle).ToHashSet();
+        Wait(key,()=>{
+            if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=top)return false;
+            var cursor=h;
+            for(int i=0;i<10000&&(cursor=Native.GetWindow(cursor,3))!=0;i++)if(verified.Contains(cursor))return false;
+            return true;
+        },"Stack order could not be verified.");
     }
     public void Focus(Identity key)
     {

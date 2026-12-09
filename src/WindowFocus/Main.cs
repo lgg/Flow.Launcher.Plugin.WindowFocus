@@ -204,7 +204,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             bool hide=await operation().ConfigureAwait(false);
             Invalidate();
-            if(!disposed)await worker.RunAsync(()=>lateWatcher.Sync()).ConfigureAwait(false);
+            if(!disposed)await SyncLateAsync().ConfigureAwait(false);
             return hide && !disposed;
         }
         catch(ObjectDisposedException) when(disposed) { return false; }
@@ -370,7 +370,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var state=workspace.State();
         string filter=query.StartsWith("layout ",StringComparison.OrdinalIgnoreCase)?query[7..].Trim():"";
         var terms=Search.Parse(filter).ToArray();
-        var candidates=state.Presets.Where(p=>terms.All(t=>p.Name.Contains(t.Value,StringComparison.OrdinalIgnoreCase))).ToArray();
+        var candidates=state.Presets.Where(p=>terms.Length==1&&terms[0].Literal?p.Name.Equals(terms[0].Value,StringComparison.OrdinalIgnoreCase):terms.All(t=>p.Name.Contains(t.Value,StringComparison.OrdinalIgnoreCase))).ToArray();
         var results=new List<Result>();
         foreach(var preset in candidates.OrderByDescending(p=>p.Name.Equals(string.Join(" ",terms.Select(t=>t.Value)),StringComparison.OrdinalIgnoreCase)).ThenBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(p=>p.Id))
         {
@@ -410,7 +410,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             current.Activate();
             return current;
         }).ConfigureAwait(false);
-        await (await OnUiAsync<Task>(()=>editor.Reopen(section,presetId,window)).ConfigureAwait(false)).ConfigureAwait(false);
+        await (await OnUiAsync<Task>(()=>editor.Reopen(section,presetId,window,data.Inventory)).ConfigureAwait(false)).ConfigureAwait(false);
         if(capture)await (await OnUiAsync<Task>(editor.CaptureFromFlow).ConfigureAwait(false)).ConfigureAwait(false);
         return true;
     }

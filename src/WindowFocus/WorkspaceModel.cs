@@ -9,7 +9,7 @@ internal enum LayoutMode { Grid, Freeform }
 internal enum IgnoreKind { LiveWindow, Application, Class, TitlePattern }
 
 internal sealed record DurableProfile(Guid Id, Profile Details, string? Binding, string? Application=null, string? WindowClass=null);
-internal sealed record DisplayReference(string Id,string Name,Area Bounds,Area Work,bool Primary);
+internal sealed record DisplayReference(string Id,string Name,Area Bounds,Area Work,bool Primary,bool Stable=true);
 internal sealed record IgnoreRule(Guid Id,IgnoreKind Kind,string Pattern,bool Enabled=true);
 internal sealed record NormalRect(double X,double Y,double Width,double Height)
 {
@@ -65,6 +65,7 @@ internal sealed class WorkspaceState
     {
         if(!condition)throw new InvalidDataException(message);
     }
+    private static bool ValidArea(Area a)=>(long)a.Right-a.Left is >0 and <=100000 && (long)a.Bottom-a.Top is >0 and <=100000 && Math.Abs((long)a.Left)<=1000000&&Math.Abs((long)a.Top)<=1000000;
     private static bool ValidId(string? value)=>!string.IsNullOrWhiteSpace(value)&&value.Length<=1024;
     private static bool Unique<T>(IEnumerable<T> values)=>values.Distinct().Count()==values.Count();
     public void Validate()
@@ -74,8 +75,8 @@ internal sealed class WorkspaceState
         Require(Profiles.Count<=10000 && Displays.Count<=128 && IgnoreRules.Count<=1024 && Presets.Count<=512 && Acknowledged.Count<=20000 && LateHandled.Count<=10000 && SessionStacks.Count<=10000,"Workspace exceeds storage limits.");
         Require(Profiles.All(p=>p is not null && p.Id!=Guid.Empty && p.Details is not null && p.Details.Alias is not null && p.Details.Group is not null && p.Details.Alias.Length<=2048 && p.Details.Group.Length<=2048 && (p.Binding is null||Identity.TryParse(p.Binding,out _)) && (p.Application?.Length??0)<=2048 && (p.WindowClass?.Length??0)<=512),"Invalid window profile.");
         Require(Unique(Profiles.Select(p=>p.Id)) && Unique(Profiles.Where(p=>p.Binding is not null).Select(p=>p.Binding)),"Duplicate profile or binding.");
-        Require(Displays.All(d=>d is not null && ValidId(d.Id)&&d.Name is not null&&d.Name.Length<=1024&&d.Bounds.Valid&&d.Work.Valid)&&Unique(Displays.Select(d=>d.Id)),"Invalid display references.");
-        Require(IgnoreRules.All(r=>r is not null&&r.Id!=Guid.Empty&&Enum.IsDefined(r.Kind)&&ValidId(r.Pattern))&&Unique(IgnoreRules.Select(r=>r.Id)),"Invalid ignore rules.");
+        Require(Displays.All(d=>d is not null && ValidId(d.Id)&&d.Name is not null&&d.Name.Length<=1024&&ValidArea(d.Bounds)&&ValidArea(d.Work)&&d.Work.Intersect(d.Bounds)==d.Work)&&Unique(Displays.Select(d=>d.Id)),"Invalid display references.");
+        Require(IgnoreRules.All(r=>r is not null&&r.Id!=Guid.Empty&&Enum.IsDefined(r.Kind)&&ValidId(r.Pattern)&&(r.Kind!=IgnoreKind.LiveWindow||Identity.TryParse(r.Pattern,out _)))&&Unique(IgnoreRules.Select(r=>r.Id)),"Invalid ignore rules.");
         Require(Acknowledged.All(a=>Identity.TryParseObservation(a,out _))&&Unique(Acknowledged),"Invalid Inbox acknowledgements.");
         Require(LateHandled.All(a=>Identity.TryParse(a,out _))&&Unique(LateHandled),"Invalid late-window state.");
         var ids=Profiles.Select(p=>p.Id).ToHashSet();
@@ -88,7 +89,7 @@ internal sealed class WorkspaceState
         }
         Require(ActivePreset is null?ActiveRevision is null:Presets.Any(p=>p.Id==ActivePreset)&&ActiveRevision is >=0,"Invalid active preset.");
         Require(SessionStacks.All(pair=>pair.Key!=Guid.Empty&&ids.Contains(pair.Value)),"Invalid stack session.");
-        if(Undo is not null)Require(Undo.Windows is not null&&Undo.Windows.Count<=10000&&Undo.Windows.All(w=>w is not null&&Identity.TryParse(w.Binding,out _)&&(w.PreviousBinding is null||Identity.TryParse(w.PreviousBinding,out _))&&ValidId(w.MonitorId)&&w.Bounds.Valid&&!(w.Minimized&&w.Maximized))&&Unique(Undo.Windows.Select(w=>w.Binding)),"Invalid undo snapshot.");
+        if(Undo is not null)Require(Undo.Windows is not null&&Undo.Windows.Count<=10000&&Undo.Windows.All(w=>w is not null&&Identity.TryParse(w.Binding,out _)&&(w.PreviousBinding is null||Identity.TryParse(w.PreviousBinding,out _))&&ValidId(w.MonitorId)&&ValidArea(w.Bounds)&&!(w.Minimized&&w.Maximized))&&Unique(Undo.Windows.Select(w=>w.Binding)),"Invalid undo snapshot.");
     }
     public static void ValidatePreset(WorkspacePreset preset,IReadOnlySet<Guid> profiles)
     {

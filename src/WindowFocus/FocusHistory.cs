@@ -13,7 +13,7 @@ internal sealed class FocusHistory
     public void Record(FocusKey key,nint monitor)
     {
         if(key.Handle==0 || key.Pid==0 || key.Thread==0)return;
-        if(entries.First?.Value==(key,monitor))return;
+        if(entries.First is { } first && first.Value==(key,monitor))return;
         int onMonitor=1;
         for(var node=entries.First;node is not null;)
         {

@@ -43,7 +43,7 @@ internal sealed class RecentWindows : IDisposable
     {
         if(monitor==0)return null;
         var eligible=candidates.Where(w=>w.Monitor?.Handle==monitor && !w.Minimized && !w.Lost &&
-            w.CurrentDesktop!=false && w.Key.Started>0).ToDictionary(w=>FocusKey.From(w.Key));
+            w.CurrentDesktop!=false && w.Key.Started>0).GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
         foreach(var key in history.ForMonitor(monitor))
         {
             if(!eligible.TryGetValue(key,out var w))continue;

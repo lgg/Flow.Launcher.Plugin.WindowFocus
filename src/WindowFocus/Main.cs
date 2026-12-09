@@ -455,7 +455,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         var p=profiles.Get(w.Key);
         string location=d is null?(w.CurrentDesktop==true?"Current desktop":"Desktop ?"):$"D{d.Number} · {d.Name}";
-        string status=string.Join(" · ",new[]{w.Key.Started<=0?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
+        string status=string.Join(" · ",new[]{(w.Restricted||w.Key.Started<=0)?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
         string subtitle=string.Join(" · ",new[]{rename?"Enter to rename":"Right-click / Ctrl+O: rename",p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null,w.CurrentDesktop==false && !profiles.AdvancedDesktopActions && !rename?"Switch desktop manually":null}.OfType<string>());
         string display=p.Alias.Length>0?p.Alias:w.Title;
         return new(){Title=rename?"Rename: "+display:display,SubTitle=subtitle,IcoPath=Icon,

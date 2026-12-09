@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Reflection;
+using System.Text.Json;
 using System.Runtime.Loader;
 using Flow.Launcher.Plugin;
 
@@ -79,6 +80,26 @@ public static class Program
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]
     private static extern nint GetProp(nint hwnd,string name);
 
+    [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hwnd,out NativeRect rect);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
+    private static (int Left,int Top,int Right,int Bottom) Position(nint hwnd)
+    {
+        Assert(GetWindowRect(hwnd,out var rect),"Read actual fixture rectangle");
+        return (rect.Left,rect.Top,rect.Right,rect.Bottom);
+    }
+    private static void PumpUntil(Func<bool> done,string reason,Action? step=null)
+    {
+        if(done())return;
+        var frame=new DispatcherFrame();
+        var watch=Stopwatch.StartNew();
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(30)};
+        timer.Tick+=(_,_)=>{step?.Invoke();if(done()||watch.Elapsed>TimeSpan.FromSeconds(15))frame.Continue=false;};
+        timer.Start();
+        try{Dispatcher.PushFrame(frame);}finally{timer.Stop();}
+        Assert(done(),reason);
+    }
+
     private static void RunSearchSmoke(Type entry,AssemblyLoadContext context)
     {
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
@@ -102,9 +123,9 @@ public static class Program
                 var api=DispatchProxy.Create<IPublicAPI,HostApi>();
                 var hostApi=(HostApi)(object)api;
                 plugin.InitAsync(new PluginInitContext(new PluginMetadata(),api)).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
-                List<Result> RunQuery(string query,bool requery=false)
+                List<Result> RunQuery(string query,bool requery=false,string keyword="wf")
                 {
-                    var q=new Query{ActionKeyword="wf",SearchTerms=query.Split(' ',StringSplitOptions.RemoveEmptyEntries)};
+                    var q=new Query{ActionKeyword=keyword,SearchTerms=query.Split(' ',StringSplitOptions.RemoveEmptyEntries)};
                     typeof(Query).GetProperty(nameof(Query.IsReQuery))!.SetValue(q,requery);
                     typeof(Query).GetProperty(nameof(Query.Search))!.SetValue(q,query);
                     return plugin.QueryAsync(q,CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
@@ -252,6 +273,52 @@ public static class Program
                 }
                 Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Canceling themed dialogs preserves the name");
                 Assert(hostApi.Errors.IsEmpty,"Inline and dialog actions complete without logged plugin exceptions");
+
+                // The extracted package must operate on real foreign HWNDs without an extra private desktop dependency.
+                foreach(var command in new[]{"workspace","windows","inbox","unnamed","ignored","capture","undo","stack next","stack prev","layouts","layout missing"})
+                    Assert(RunQuery(command).Count>0,"Discoverable Workspace command: "+command);
+                Assert(RunQuery("",keyword:"custom").Any(r=>r.Title=="Open Window Workspace"&&r.SubTitle.Contains("custom workspace")),"Workspace respects remapped keyword");
+                var watcher=entry.GetField("lateWatcher",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
+                Assert((int)watcher.GetType().GetProperty("HookCount")!.GetValue(watcher)! == 0,"Manual policy installs no additional hooks");
+                var before=Position(hwnd);var secondBefore=Position(secondHwnd);
+                Window Workspace()=>app.Windows.OfType<Window>().Single(w=>w.Title=="Window Focus — Workspace");
+                Assert(Execute(RunQuery("workspace").Single()),"Open native Workspace");
+                var editor=Workspace();
+                foreach(var view in new[]{"windows","inbox","unnamed","ignored"})
+                {
+                    Assert(Execute(RunQuery(view).Single()),"Open view: "+view);
+                    Assert(ReferenceEquals(editor,Workspace()),"Workspace reuses one window");
+                }
+                Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Workspace browsing does not mark unnamed foreign windows");
+                bool captured=false;
+                Assert(Execute(RunQuery("capture").Single(),()=>{
+                    var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Capture current named windows");
+                    if(dialog is null||captured)return;
+                    var field=Descendants(dialog).OfType<TextBox>().SingleOrDefault();
+                    if(field is null||field.ActualHeight<=0)return;
+                    field.Text="Package fixture layout";captured=true;dialog.DialogResult=true;
+                })&&captured,"Capture creates a real editable draft");
+                var settings=Path.Combine(testDir,"settings.json");
+                bool HasDraft()
+                {
+                    using var json=JsonDocument.Parse(File.ReadAllText(settings));
+                    return json.RootElement.GetProperty("Workspace").GetProperty("Draft").ValueKind==JsonValueKind.Object;
+                }
+                Assert(HasDraft(),"Draft persisted in settings");
+                Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Capture and browsing never move real windows");
+                editor.Close();
+                Assert(Execute(RunQuery("workspace").Single())&& !ReferenceEquals(editor,Workspace()),"Closed editor reopens with a fresh instance");
+                Assert(HasDraft()&&Descendants(Workspace()).OfType<TextBlock>().Any(x=>x.Text.Contains("Package fixture layout")),"Persisted draft is restored in the editor");
+                var savePreset=Descendants(Workspace()).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));
+                savePreset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(()=>!HasDraft(),"Save finishes and clears persisted draft");
+                Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Save persists layout without moving a real window");
+                var quick=RunQuery("layout \"Package fixture layout\"").Single(r=>r.Title.StartsWith("Apply: Package fixture layout",StringComparison.Ordinal));
+                Assert(quick.ContextData is not null&&quick.AsyncAction is not null&& !string.IsNullOrEmpty(quick.RecordKey),"Quick Apply exposes a durable preset result");
+                Assert(((IContextMenu)plugin).LoadContextMenus(quick).Any(x=>x.Title=="Open preset in Workspace"),"Preset supports explicit non-applying context action");
+                Workspace().Close();
+                Assert(!app.Windows.OfType<Window>().Any(w=>w.Title=="Window Focus — Workspace"),"Workspace closes and detaches its view");
+                Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");
             }

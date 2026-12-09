@@ -53,6 +53,14 @@ internal static class WorkspaceModelTests
             assert(store.ReadWorkspace().Profiles.Count==1,"Read snapshot cannot mutate store");
             Reject(()=>store.EditWorkspace(state=>state.Profiles.Add(state.Profiles[0])),assert,"Invalid edit rejected");
             assert(new Profiles(path).ReadWorkspace().Profiles.Count==1,"Invalid edit leaves disk intact");
+            File.WriteAllText(Path.Combine(folder,"interrupted.tmp"),"{");
+            assert(new Profiles(path).ReadWorkspace().Draft?.Preset.Name=="Draft","Interrupted temporary write does not replace valid settings");
+            File.WriteAllText(path,"{\"Workspace\":{\"Schema\":999}}");
+            var corrupt=new Profiles(path);
+            assert(corrupt.LoadError is not null,"Unsupported schema reported");
+            corrupt.EditWorkspace(state=>state.Draft=new(new(Guid.NewGuid(),"Recovered",0,new()),0));
+            assert(Directory.GetFiles(folder,"settings.json.invalid-*").Length==1,"Damaged original preserved before recovery");
+            assert(new Profiles(path).ReadWorkspace().Draft?.Preset.Name=="Recovered","Recovery writes a valid aggregate");
         }
         finally { if(Directory.Exists(folder))Directory.Delete(folder,true); }
     }

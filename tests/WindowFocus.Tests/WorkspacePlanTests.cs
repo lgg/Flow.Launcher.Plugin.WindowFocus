@@ -25,6 +25,14 @@ internal static class WorkspacePlanTests
         assert(plan.Placements.All(p=>p.Target==work)&&plan.Placements[1].Raise&&plan.Placements[1].Peers!.SequenceEqual(new[]{second}),"Stack shares target rectangle");
         var missing=WorkspacePlanner.Plan(state,preset,Array.Empty<DisplayReference>(),windows);
         assert(missing.Placements.Count==0&&missing.Skipped.Count==2,"Missing display safely skipped");
+        var outside=WorkspacePlanner.Plan(state,preset,displays,windows.Select(w=>w.Key==third?w with{Ignored=false}:w).ToArray());
+        assert(outside.Placements.Single(p=>p.ProfileId==c.Id).Minimize,"Outside policy affects only verified eligible windows");
+        var restricted=WorkspacePlanner.Plan(state,preset,displays,windows.Select(w=>w.Key==first?w with{Restricted=true}:w).ToArray());
+        assert(restricted.Placements.All(p=>p.ProfileId!=a.Id)&&restricted.Skipped.Any(n=>n.ProfileId==a.Id&&n.Reason=="Restricted"),"Restricted target skipped");
+        var fallbackPreset=preset with{Missing=MissingMonitorPolicy.Primary,Layouts=new(){new("offline",LayoutMode.Freeform,1,1,new(){zone})}};
+        assert(WorkspacePlanner.Plan(state,fallbackPreset,displays,windows).Placements.Count==2,"Primary fallback is explicit");
+        var conflicting=fallbackPreset with{Layouts=new(){new("primary",LayoutMode.Freeform,1,1,new(){new(Guid.NewGuid(),new(0,0,1,1),new(){c.Id},c.Id)}),fallbackPreset.Layouts[0]}};
+        assert(WorkspacePlanner.Plan(state,conflicting,displays,windows).Skipped.Any(n=>n.Reason.Contains("overlap")),"Fallback cannot overwrite an existing zone");
         var adapter=new Fake(bounds,second);
         var saved=new List<PlacementSnapshot>();
         var report=WorkspaceExecution.Apply(plan,adapter,s=>saved=s.ToList(),CancellationToken.None);

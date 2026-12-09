@@ -1,3 +1,4 @@
+using System.IO;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -9,7 +10,7 @@ internal sealed class WindowActions
     public WindowActions(DesktopService desktops) => this.desktops=desktops;
     public static nint Check(OpenWindow w)
     {
-        if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The selected window has closed or changed. Search again.");
+        if(w.Key.Marker==0 || !WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The selected window has closed, changed, or cannot be safely identified. Search again; elevated windows may restrict access.");
         return w.Key.Handle;
     }
     public void Focus(OpenWindow w)
@@ -39,7 +40,7 @@ internal sealed class WindowActions
         for(int i=0;i<20;i++)
         {
             if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The window closed.");
-            bool success=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h)&&!Native.IsZoomed(h),_=>false };
+            bool success=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h),_=>false };
             if(success) return;
             Thread.Sleep(15);
         }
@@ -53,6 +54,12 @@ internal sealed class WindowActions
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=Native.IsZoomed(h);
             if(minimized||maximized) Show(w,9);
+            if(Native.IsZoomed(h))
+            {
+                Native.ShowWindowAsync(h,9);
+                for(int i=0;i<20 && Native.IsZoomed(h);i++) Thread.Sleep(15);
+                if(Native.IsZoomed(h)) throw new InvalidOperationException("The window could not be restored to normal size.");
+            }
             Check(w);
             var bounds=Native.Bounds(h);
             if(!bounds.Valid) throw new InvalidOperationException("Window bounds are unavailable.");

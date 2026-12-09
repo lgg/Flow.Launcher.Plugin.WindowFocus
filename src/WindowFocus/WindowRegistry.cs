@@ -47,6 +47,13 @@ internal sealed class WindowRegistry
         }
         return new(h,pid,thread,started,token);
     }
+    public static Identity? TryIdentity(nint h)
+    {
+        try { return Key(h,true); }
+        catch(ArgumentException) { return null; }
+        catch(InvalidOperationException) { return null; }
+        catch(Win32Exception) { return null; }
+    }
     public static bool Alive(Identity key)
     {
         if(!Native.IsWindow(key.Handle)) return false;

@@ -41,7 +41,7 @@ internal sealed class DesktopService
             bool? current=m.IsWindowOnCurrentVirtualDesktop(h,out bool isCurrent)==0?isCurrent:null;
             return (id,current);
         }
-        catch(COMException) { return (Guid.Empty,null); }
+        catch(Exception ex) when(ex is COMException or InvalidCastException or TypeLoadException) { return (Guid.Empty,null); }
         finally { if(m is not null) Marshal.ReleaseComObject(m); }
     }
     public void SwitchTo(nint h)

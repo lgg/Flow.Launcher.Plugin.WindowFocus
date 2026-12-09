@@ -11,8 +11,31 @@ internal static class DialogTheme
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
 
+    public static bool Message(string title,string detail,bool dark,bool confirm=false)
+    {
+        var window=new Window{Title=title,Width=480,SizeToContent=SizeToContent.Height,MaxHeight=600,ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterScreen,ShowInTaskbar=false,Topmost=true};
+        var panel=new StackPanel{Margin=new Thickness(22)};
+        panel.Children.Add(new TextBlock{Text=title,FontSize=20,FontWeight=FontWeights.SemiBold});
+        panel.Children.Add(new ScrollViewer{MaxHeight=380,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=new TextBlock{Text=detail,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)}});
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+        if(confirm)buttons.Children.Add(new Button{Content="Cancel",IsCancel=true,IsDefault=true,MinWidth=86,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)});
+        var ok=new Button{Content=confirm?"Confirm":"OK",IsDefault=!confirm,MinWidth=86,Padding=new Thickness(12,7,12,7)};
+        ok.Click+=(_,_)=>window.DialogResult=true;
+        buttons.Children.Add(ok);
+        panel.Children.Add(buttons);
+        window.Content=panel;
+        Apply(window,dark);
+        return window.ShowDialog()==true;
+    }
+
     public static void Apply(Window window,bool dark)
     {
+        if(SystemParameters.HighContrast)
+        {
+            window.Background=SystemColors.WindowBrush;
+            window.Foreground=SystemColors.WindowTextBrush;
+            return;
+        }
         var background=Brush(dark?"#202020":"#FFFFFF");
         var foreground=Brush(dark?"#F2F2F2":"#171717");
         var field=Brush(dark?"#303030":"#F5F5F5");
@@ -40,6 +63,8 @@ internal static class DialogTheme
         inputBorder.SetValue(Border.BorderThicknessProperty,new TemplateBindingExtension(Control.BorderThicknessProperty));
         inputBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
         var scroll=new FrameworkElementFactory(typeof(ScrollViewer),"PART_ContentHost");
+        scroll.SetValue(FrameworkElement.StyleProperty,null);
+        scroll.SetValue(Control.BackgroundProperty,Brushes.Transparent);
         scroll.SetValue(FrameworkElement.MarginProperty,new TemplateBindingExtension(Control.PaddingProperty));
         inputBorder.AppendChild(scroll);
         inputTemplate.VisualTree=inputBorder;
@@ -60,6 +85,7 @@ internal static class DialogTheme
         box.SetValue(Border.BorderThicknessProperty,new TemplateBindingExtension(Control.BorderThicknessProperty));
         box.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
         var content=new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(ContentPresenter.RecognizesAccessKeyProperty,true);
         content.SetValue(FrameworkElement.MarginProperty,new TemplateBindingExtension(Control.PaddingProperty));
         content.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
         content.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);

@@ -1,6 +1,6 @@
 namespace WindowFocus;
 
-internal sealed record RenameDraft(Identity Target,string Title,string Alias,string Group,bool EditingGroup,long Revision)
+internal sealed record RenameDraft(Identity Target,string Title,string Alias,string Group,bool EditingGroup,long Revision,long SessionId)
 {
     public string Value => EditingGroup?Group:Alias;
     public string Prompt => EditingGroup?"group":"name";
@@ -11,10 +11,13 @@ internal sealed class RenameSession
     internal const int MaxLength=120;
     private RenameDraft? draft;
     private long revision;
-    public RenameDraft? Current => draft;
+    public RenameDraft? Current => Volatile.Read(ref draft);
 
     public RenameDraft Start(Identity target,string title,string alias,string group)
-        => draft=new(target,title,alias,group,false,++revision);
+        {
+        long id=++revision;
+        return draft=new(target,title,alias,group,false,id,id);
+    }
 
     public static bool TryRead(string query,out bool group,out string value)
     {

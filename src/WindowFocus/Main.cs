@@ -14,6 +14,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     public Main() { }
     internal Main(string settingsPath) => this.settingsPath=settingsPath;
 
+    private sealed record WindowContext(OpenWindow Window,string Keyword);
     private const string Icon="Images/icon.png";
     private readonly DesktopService desktops=new();
     private readonly RenameSession renameSession=new();
@@ -247,7 +248,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             {
                 var previous=recent.Previous(windows);
                 return previous is null?new(){Information("No previous window","Activate at least two application windows first")}:
-                    new(){WindowResult(previous,ds.FirstOrDefault(d=>d.Id==previous.DesktopId),1000)};
+                    new(){WindowResult(previous,ds.FirstOrDefault(d=>d.Id==previous.DesktopId),1000,keyword:keyword)};
             }
             if(!rename && (q.StartsWith("new ",StringComparison.OrdinalIgnoreCase) || q.Equals("new",StringComparison.OrdinalIgnoreCase)))
             {
@@ -280,11 +281,11 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             if(rename)
             {
                 token.ThrowIfCancellationRequested();
-                var preferred=recent.PreferredRename(list.Select(r=>r.ContextData).OfType<OpenWindow>(),renameMonitor);
+                var preferred=recent.PreferredRename(list.Select(r=>r.ContextData).OfType<WindowContext>().Select(c=>c.Window),renameMonitor);
                 foreach(var result in list)
                 {
                     result.AddSelectedCount=false;
-                    if(preferred is not null && ReferenceEquals(result.ContextData,preferred))
+                    if(preferred is not null && result.ContextData is WindowContext row && ReferenceEquals(row.Window,preferred))
                     {
                         result.Score=Result.MaxScore;
                         result.SubTitle="Last active on this monitor · "+result.SubTitle;
@@ -299,7 +300,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             if(q.Length==0 && pending is not null)list.AddRange(PendingRenameResults(pending,keyword));
             foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
                 foreach(var result in duplicate)
-                    if(result.ContextData is OpenWindow window){result.SubTitle+=$" · HWND {window.Key.Handle.ToInt64():X}";result.SubTitleToolTip=result.SubTitle;}
+                    if(result.ContextData is WindowContext row){result.SubTitle+=$" · HWND {row.Window.Key.Handle.ToInt64():X}";result.SubTitleToolTip=result.SubTitle;}
             return list.OrderByDescending(r=>r.Score).ThenBy(r=>r.Title,StringComparer.CurrentCultureIgnoreCase).ThenBy(r=>r.RecordKey,StringComparer.Ordinal).ToList();
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
@@ -319,19 +320,20 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         string subtitle=string.Join(" · ",new[]{rename?"Enter to rename":"Right-click / Ctrl+O: rename",p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null,w.CurrentDesktop==false && !profiles.AdvancedDesktopActions && !rename?"Switch desktop manually":null}.OfType<string>());
         string display=p.Alias.Length>0?p.Alias:w.Title;
         return new(){Title=rename?"Rename: "+display:display,SubTitle=subtitle,IcoPath=Icon,
-            Score=score,RecordKey=(rename?"rename:":"")+w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=w,
+            Score=score,RecordKey=(rename?"rename:":"")+w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=new WindowContext(w,keyword),
             AsyncAction=_=>rename?PerformWorkflowAsync(()=>BeginRenameAsync(w,keyword)):PerformAsync(()=>actions.Focus(w))};
     }
 
     public List<Result> LoadContextMenus(Result selectedResult)
     {
-        if(disposed || selectedResult.ContextData is not OpenWindow w) return new();
+        if(disposed || selectedResult.ContextData is not WindowContext selection) return new();
+        var w=selection.Window;
         if(!WindowIdentity.MatchesHandle(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
         if(w.Key.Started<=0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
         {
-            WorkflowCommand("Name / rename window","Private alias, independent of the application's title",()=>BeginRenameAsync(w,string.IsNullOrWhiteSpace(selectedResult.OriginQuery?.ActionKeyword)?"wf":selectedResult.OriginQuery.ActionKeyword)),
+            WorkflowCommand("Name / rename window","Private alias, independent of the application's title",()=>BeginRenameAsync(w,selection.Keyword)),
             Command("Focus window","Focus without rearranging windows",()=>actions.Focus(w)),
             Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{var key=WindowActions.Bind(w).Key;profiles.Set(key,profiles.Get(key) with{Favorite=!p.Favorite});RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),

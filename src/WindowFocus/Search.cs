@@ -5,6 +5,21 @@ internal readonly record struct SearchTerm(string Value, bool Literal);
 
 internal static class Search
 {
+    public static bool TryRenameQuery(string query,out string filter)
+    {
+        query=query.Trim();
+        const string command="rename";
+        if(query.Equals(command,StringComparison.OrdinalIgnoreCase))
+        {
+            filter="";return true;
+        }
+        if(query.Length>command.Length && query.StartsWith(command,StringComparison.OrdinalIgnoreCase) && char.IsWhiteSpace(query[command.Length]))
+        {
+            filter=query[command.Length..].Trim();return true;
+        }
+        filter=query;return false;
+    }
+
     public static IEnumerable<SearchTerm> Parse(string query)
     {
         var value = new System.Text.StringBuilder();

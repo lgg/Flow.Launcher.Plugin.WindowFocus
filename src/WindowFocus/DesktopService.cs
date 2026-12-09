@@ -104,7 +104,7 @@ internal sealed class DesktopService : IDisposable
 
     private static nint Require(Identity key)
     {
-        if(key.Marker==0 || !WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window is no longer available.");
+        if(key.Marker==0 || !WindowIdentity.MatchesHandle(key))throw new InvalidOperationException("The selected window is no longer available.");
         return key.Handle;
     }
     public void SwitchTo(Identity key)

@@ -6,7 +6,7 @@
   "Name": "Window Focus",
   "Description": "Search, name, switch, move, and recover open windows across multiple monitors and virtual desktops.",
   "Author": "lgg",
-  "Version": "1.0.4",
+  "Version": "1.0.5",
   "Language": "csharp",
   "Website": "https://github.com/lgg/Flow.Launcher.Plugin.WindowFocus",
   "ExecuteFileName": "Flow.Launcher.Plugin.WindowFocus.dll",

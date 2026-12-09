@@ -25,7 +25,6 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private long generation;
     private long scannedGeneration=-1;
     private volatile bool disposed;
-    private string lastQuery = "wf";
 
     public async Task InitAsync(PluginInitContext ctx)
     {
@@ -132,7 +131,6 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(disposed)return new();
         token.ThrowIfCancellationRequested();
-        Volatile.Write(ref lastQuery,query.TrimmedQuery);
         var command=SpecialCommand(query.Search.Trim());
         if(command is not null)return new(){command};
         try
@@ -274,7 +272,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private void RefreshResults()
     {
         Invalidate();
-        PostUi(()=>context.API.ChangeQuery(Volatile.Read(ref lastQuery),true));
+        PostUi(()=>{if(context.API.IsMainWindowVisible())context.API.ReQuery(false);});
     }
 
     private async Task<bool> EditProfileAsync(OpenWindow w)

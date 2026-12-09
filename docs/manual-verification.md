@@ -6,6 +6,8 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | --- | --- |
 | Fresh installation | Start Flow Launcher with the extracted release ZIP; `wf` lists windows without loading the private desktop library |
 | Naming | `wf` exposes a naming command; right-click / Ctrl+O opens a menu with Name / rename window first; `wf rename chrome` opens a naming dialog on Enter |
+| Fast naming across monitors | Click different windows on two monitors; invoke Flow on each monitor and verify its own last active eligible window is first in `wf rename`. A filter excludes nonmatching windows; closing or moving a window does not prioritize a stale target |
+| Rename editor | Enter opens the suggested window's editor; the name field has keyboard focus and the existing alias is selected |
 | Rapid search | Diagnostics scan count remains bounded; no window properties written by search or context menus |
 | Two Chrome windows with identical titles | Assign different aliases; switch tabs and restart Flow; aliases remain attached to the original live windows |
 | Identical titles and aliases | Both results have independent Flow history keys and target the correct window |

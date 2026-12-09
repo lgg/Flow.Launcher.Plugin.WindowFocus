@@ -39,7 +39,7 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 | Query | Action |
 | --- | --- |
 | `wf` | Open windows and a direct naming command |
-| `wf rename` / `wf rename chrome` | Select a window and press Enter to name or rename it |
+| `wf rename` / `wf rename chrome` | Name a window; last active on the launcher monitor first |
 | `wf chrome` | Search by app, title or alias |
 | `wf "Sub Router"` | Search for a phrase |
 | `wf named` / `wf favorites` | Named / favorite windows |
@@ -52,7 +52,7 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 | `wf new chrome` | Open a supported new application window |
 | `wf diagnostics` | Display local diagnostics |
 
-Press **Enter** to focus a search result. To rename a window, right-click its result (default keyboard shortcut **Ctrl+O**) and select **Name / rename window**, or use `wf rename` and press Enter on the desired window. Monitor 1 is the primary display.
+Press **Enter** to focus a search result. To rename a window, right-click its result (default keyboard shortcut **Ctrl+O**) and select **Name / rename window**, or use `wf rename` and press Enter on the desired window. Click a window, open Flow Launcher on that monitor, type `wf rename` and press Enter to name the suggested last active window. The name field is focused and selected. Other windows remain searchable. Monitor 1 is the primary display.
 
 - **Focus** — focus the window without rearranging your workspace
 - **Bring here** — center it on the cursor monitor; cross-desktop moves require advanced actions

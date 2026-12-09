@@ -84,7 +84,7 @@ internal sealed class Profiles
     {
         lock(gate){var next=Clone();next.AdvancedDesktopActions=enabled;Commit(next);}
     }
-    public void Set(Identity k,Profile p)
+    public void Set(Identity k,Profile p,string? application=null,string? windowClass=null)
     {
         if(k.Marker==0 || !WindowIdentity.IsAlive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
         lock(gate)
@@ -93,8 +93,8 @@ internal sealed class Profiles
             if(p==new Profile()) next.Profiles.Remove(Key(k)); else next.Profiles[Key(k)]=p;
             var ws=next.Workspace??=new WorkspaceState();
             int index=ws.Profiles.FindIndex(x=>x.Binding==Key(k));
-            if(index>=0)ws.Profiles[index]=ws.Profiles[index] with{Details=p};
-            else if(p!=new Profile())ws.Profiles.Add(new(Guid.NewGuid(),p,Key(k)));
+            if(index>=0)ws.Profiles[index]=ws.Profiles[index] with{Details=p,Application=application??ws.Profiles[index].Application,WindowClass=windowClass??ws.Profiles[index].WindowClass};
+            else if(p!=new Profile())ws.Profiles.Add(new(Guid.NewGuid(),p,Key(k),application,windowClass));
             Commit(next);
         }
     }
@@ -138,6 +138,7 @@ internal sealed class Profiles
     private UserSettings Clone()=>new(){Workspace=CopyWorkspace(state.Workspace),Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions,UseDialogEditor=state.UseDialogEditor};
     private static WorkspaceState? CopyWorkspace(WorkspaceState? value)=>value is null?null:
         JsonSerializer.Deserialize<WorkspaceState>(JsonSerializer.Serialize(value));
+    public IReadOnlyList<IgnoreRule> IgnoreRules => Volatile.Read(ref state).Workspace?.IgnoreRules.ToArray()??Array.Empty<IgnoreRule>();
     public WorkspaceState ReadWorkspace()
     {
         lock(gate)return CopyWorkspace(state.Workspace)??new WorkspaceState();

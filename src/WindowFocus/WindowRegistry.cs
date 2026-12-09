@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace WindowFocus;
 
-internal sealed record OpenWindow(Identity Key,string Title,string App,string? Path,Area Bounds,Monitor? Monitor,Guid DesktopId,bool? CurrentDesktop,bool Minimized,bool Maximized,bool Lost,bool Topmost);
+internal sealed record OpenWindow(Identity Key,string Title,string App,string? Path,Area Bounds,Monitor? Monitor,Guid DesktopId,bool? CurrentDesktop,bool Minimized,bool Maximized,bool Lost,bool Topmost,string WindowClass="");
 internal sealed class WindowRegistry
 {
     private readonly DesktopService desktops;
@@ -23,8 +23,10 @@ internal sealed class WindowRegistry
                 raw.Add((h,mi));
             }
         });
+        var identities=raw.ToDictionary(x=>x.H,x=>Native.DisplayInterface(x.I.Device));
+        var ambiguous=identities.Values.Where(id=>id is not null).GroupBy(id=>id,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return raw.OrderByDescending(x=>(x.I.Flags&1)!=0).ThenBy(x=>x.I.Bounds.Left).ThenBy(x=>x.I.Bounds.Top)
-            .Select((x,i)=>new Monitor(x.H,x.I.Device,i+1,x.I.Bounds.Area,x.I.Work.Area,(x.I.Flags&1)!=0)).ToArray();
+            .Select((x,i)=>new Monitor(x.H,x.I.Device,i+1,x.I.Bounds.Area,x.I.Work.Area,(x.I.Flags&1)!=0,ambiguous.Contains(identities[x.H])?null:identities[x.H])).ToArray();
     }
     public static Monitor CurrentMonitor()
     {
@@ -74,7 +76,7 @@ internal sealed class WindowRegistry
                     bool min=Native.IsIconic(h),max=Native.IsZoomed(h);
                     var mon=monitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
                     bool lost=Geometry.IsLost(rect,workAreas);
-                    if(WindowIdentity.MatchesHandle(key)) result.Add(new(key,title,info.Name,info.Path,rect,mon,desktop.Id,desktop.Current,min,max,lost,(ex&8)!=0));
+                    if(WindowIdentity.MatchesHandle(key)) result.Add(new(key,title,info.Name,info.Path,rect,mon,desktop.Id,desktop.Current,min,max,lost,(ex&8)!=0,cls));
                 }
                 catch(ArgumentException) { }
                 catch(InvalidOperationException) { }

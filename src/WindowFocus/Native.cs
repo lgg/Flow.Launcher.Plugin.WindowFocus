@@ -71,6 +71,32 @@ internal static class Native
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool UnhookWinEvent(nint hook);
     [DllImport("dwmapi.dll")] internal static extern int DwmGetWindowAttribute(nint hwnd,uint attribute,out int value,int size);
 
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Description;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Key;
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplayDevices(string device,uint index,ref DisplayDevice output,uint flags);
+
+    internal static string? DisplayInterface(string device)
+    {
+        var ids=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for(uint i=0;i<32;i++)
+        {
+            var d=new DisplayDevice{Size=Marshal.SizeOf<DisplayDevice>(),Name="",Description="",Id="",Key=""};
+            if(!EnumDisplayDevices(device,i,ref d,1))break;
+            if((d.Flags&1)!=0&&!string.IsNullOrWhiteSpace(d.Id))ids.Add(d.Id);
+        }
+        return ids.Count==1?ids.Single().ToUpperInvariant():null;
+    }
+
     internal static string Title(nint h)
     {
         var sb=new StringBuilder(2048); GetWindowText(h,sb,sb.Capacity); return sb.ToString();

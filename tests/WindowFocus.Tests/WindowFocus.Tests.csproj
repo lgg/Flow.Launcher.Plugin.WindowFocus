@@ -20,5 +20,6 @@
     <Compile Include="../../src/WindowFocus/FocusHistory.cs" Link="FocusHistory.cs" />
     <Compile Include="../../src/WindowFocus/RenameSession.cs" Link="RenameSession.cs" />
     <Compile Include="../../src/WindowFocus/WorkspaceModel.cs" Link="WorkspaceModel.cs" />
+    <Compile Include="../../src/WindowFocus/WorkspaceMatching.cs" Link="WorkspaceMatching.cs" />
   </ItemGroup>
 </Project>

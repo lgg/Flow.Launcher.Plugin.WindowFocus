@@ -102,6 +102,7 @@ Assert(!session.Cancel(groupUpdate.Revision) && session.Cancel(oversized.Revisio
 var nextDraft=session.Start(identity with{Marker=999},"Another window","","");
 Assert(nextDraft.SessionId!=firstDraft.SessionId && session.Confirm(firstDraft.Revision)==null,"New session rejects old confirmation");
 WorkspaceModelTests.Run(Assert);
+WorkspaceMatchingTests.Run(Assert);
 NativeIdentityTests.Run(Assert);
 StaWorkerTests.Run(Assert);
 Console.WriteLine("All Window Focus tests passed.");

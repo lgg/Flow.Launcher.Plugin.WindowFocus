@@ -77,6 +77,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private Dispatcher dispatcher=null!;
     private RecentWindows recent=null!;
     private IReadOnlyList<OpenWindow> snapshot=Array.Empty<OpenWindow>();
+    private IReadOnlyList<OpenWindow> inventory=Array.Empty<OpenWindow>();
     private IReadOnlyList<DesktopInfo> desktopList=Array.Empty<DesktopInfo>();
     private long scannedAt=-1000;
     private long generation;
@@ -143,6 +144,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             long started=Environment.TickCount64;
             var displays=WindowRegistry.Monitors();
             var windows=registry.Scan(displays,CancellationToken.None);
+            inventory=windows;
             var ds=desktops.List();
             snapshot=windows;
             Volatile.Write(ref desktopList,ds);
@@ -153,7 +155,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             lastScanMs=scannedAt-started;
         }
         token.ThrowIfCancellationRequested();
-        return (snapshot,desktopList);
+        var rules=profiles.IgnoreRules;
+        return (rules.Count==0?snapshot:snapshot.Where(w=>!WorkspaceMatching.IsIgnored(rules,w.Key,w.Path??w.App,w.WindowClass,w.Title)).ToArray(),desktopList);
     }
 
     private void Invalidate()
@@ -504,7 +507,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             SyncDraft();
             var draft=renameSession.Confirm(revision);
             if(draft is null)return false;
-            profiles.Set(draft.Target,profiles.Get(draft.Target) with{Alias=draft.Alias.Trim(),Group=draft.Group.Trim()});
+            var evidence=Snapshot().Windows.FirstOrDefault(w=>w.Key.SameWindow(draft.Target));
+            profiles.Set(draft.Target,profiles.Get(draft.Target) with{Alias=draft.Alias.Trim(),Group=draft.Group.Trim()},evidence?.Path??evidence?.App,evidence?.WindowClass);
             renameSession.Cancel(revision);
             Invalidate();
             return true;
@@ -539,7 +543,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var values=await OnUiAsync(()=>Editor.Edit("Name this window",current.Title,new[]{("Window name",current.Profile.Alias),("Group (optional)",current.Profile.Group)},context.API.IsApplicationDarkTheme())).ConfigureAwait(false);
         if(values is null)return false;
         await worker.RunAsync(()=>{
-            profiles.Set(current.Key,profiles.Get(current.Key) with{Alias=values[0].Trim(),Group=values[1].Trim()});
+            profiles.Set(current.Key,profiles.Get(current.Key) with{Alias=values[0].Trim(),Group=values[1].Trim()},current.Path??current.App,current.WindowClass);
             RefreshResults();
         }).ConfigureAwait(false);
         return false;
@@ -576,7 +580,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var text=await worker.RunAsync(()=>{
             var (windows,ds)=Snapshot(true);
             var displays=Volatile.Read(ref monitors);
-            return $"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
+            return $"Windows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
         await OnUiAsync(()=>{DialogTheme.Message("Window Focus diagnostics",text,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);

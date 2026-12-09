@@ -111,7 +111,7 @@ public static class Program
                 Assert(rename.SubTitle.Contains("Enter to rename") && rename.AsyncAction is not null,"Direct rename results invoke the naming workflow");
                 Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Search and context menus leave foreign windows unmodified");
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Real plugin search does not load the private desktop library");
-                var renameAction=rename.AsyncAction(new ActionContext()).AsTask();
+                var renameAction=rename.AsyncAction!(new ActionContext()).AsTask();
                 var frame=new DispatcherFrame();
                 var watch=Stopwatch.StartNew();
                 var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};

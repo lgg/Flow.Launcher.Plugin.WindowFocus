@@ -41,7 +41,14 @@ internal sealed class RecentWindows : IDisposable
     }
 
     public int HookCount => (foregroundHook!=0?1:0)+(destroyHook!=0?1:0);
-    public bool IsRecent(Identity k) => history.Take(5).Contains((k.Handle,k.Pid,k.Thread));
+    public bool IsRecent(Identity k)
+    {
+        var expected=(k.Handle,k.Pid,k.Thread);
+        int remaining=5;
+        for(var node=history.First;node is not null && remaining-->0;node=node.Next)
+            if(node.Value==expected)return true;
+        return false;
+    }
 
     public OpenWindow? Previous(IReadOnlyList<OpenWindow> windows)
     {

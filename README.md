@@ -58,7 +58,7 @@ Press **Enter** to focus a search result. To rename a window, right-click its re
 - **Bring here** — center it on the cursor monitor; cross-desktop moves require advanced actions
 - **Recover** — restore and center it on a monitor without moving it to another desktop
 
-Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry or browser extension; administrator rights are not required.
+Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry or browser extension; administrator rights are not required. Use normal, non-elevated Flow Launcher.
 
 Search is read-only and uses a short-lived snapshot, with no background polling or private desktop API initialization. Advanced cross-desktop actions are off by default because they use undocumented Windows shell interfaces. Enable them explicitly in plugin settings only if needed. Windows and applications may restrict individual window actions. `wf diagnostics` shows scan counts, latency and desktop support.
 

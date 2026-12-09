@@ -379,7 +379,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             if(enable && MessageBox.Show("Advanced desktop actions use an undocumented Windows shell interface. They may be incompatible with your Windows build. Enable anyway?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)
             {advanced.IsChecked=false;return;}
             advanced.IsEnabled=false;
-            try{await PerformAsync(()=>{profiles.SetAdvancedDesktopActions(enable);desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;},false);}
+            try{await PerformAsync(()=>{profiles.SetAdvancedDesktopActions(enable);desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;if(!desktops.AdvancedEnabled)desktops.Dispose();},false);}
             finally{advanced.IsChecked=profiles.AdvancedDesktopActions;advanced.IsEnabled=true;}
         };
         panel.Children.Add(new TextBlock{Text="Monitor names",FontSize=16,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,20,0,8)});

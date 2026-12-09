@@ -50,6 +50,12 @@ jobs:
           if (Test-Path artifacts/WindowFocus/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be bundled' }
           $zip = "WindowFocus-$($plugin.Version).zip"
           Compress-Archive -Path artifacts/WindowFocus/* -DestinationPath "artifacts/$zip"
+          $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/$zip").Path)
+          try {
+            foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath)) {
+              if (!$archive.GetEntry($file.Replace('\', '/'))) { throw "Invalid ZIP layout: $file" }
+            }
+          } finally { $archive.Dispose() }
           $hash = (Get-FileHash "artifacts/$zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zip" | Set-Content "artifacts/$zip.sha256" -Encoding ascii
           "VERSION=$($plugin.Version)" >> $env:GITHUB_ENV

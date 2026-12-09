@@ -18,7 +18,7 @@ internal static class WindowIdentity
         lock(identityGate)
         {
             long token=Native.GetProp(h,Native.Marker).ToInt64();
-            if(token==0 && mark && started!=0)
+            if(token==0 && mark && started!=0 && Native.GetWindowThreadProcessId(h,out uint verifiedPid)==thread && verifiedPid==pid)
             {
                 long candidate=BitConverter.ToInt64(RandomNumberGenerator.GetBytes(8)) & long.MaxValue;
                 if(candidate==0) candidate=1;
@@ -26,7 +26,7 @@ internal static class WindowIdentity
             }
             if(Native.GetWindowThreadProcessId(h,out uint currentPid)!=thread || currentPid!=pid)
                 throw new InvalidOperationException("The window changed during identification.");
-            return new(h,pid,thread,started,token);
+            return new(h,pid,thread,started,started==0?0:token);
         }
     }
     public static Identity? TryGet(nint h)

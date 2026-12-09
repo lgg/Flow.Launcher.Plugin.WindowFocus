@@ -11,5 +11,7 @@
     <Compile Include="../../src/WindowFocus/Identity.cs" Link="Identity.cs" />
     <Compile Include="../../src/WindowFocus/WindowIdentity.cs" Link="WindowIdentity.cs" />
     <Compile Include="../../src/WindowFocus/Native.cs" Link="Native.cs" />
+    <Compile Include="../../src/WindowFocus/Profiles.cs" Link="Profiles.cs" />
+    <Compile Include="../../src/WindowFocus/Monitor.cs" Link="Monitor.cs" />
   </ItemGroup>
 </Project>

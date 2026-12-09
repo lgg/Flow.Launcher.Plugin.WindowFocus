@@ -1,6 +1,6 @@
 # Windows integration verification
 
-Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core tests do not substitute for these interactive tests.
+Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core and native HWND/settings tests do not substitute for these interactive tests.
 
 | Scenario | Expected behavior |
 | --- | --- |

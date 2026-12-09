@@ -4,8 +4,6 @@ using System.Runtime.InteropServices;
 
 namespace WindowFocus;
 
-internal sealed record Monitor(nint Handle,string Device,int Number,Area Bounds,Area Work,bool Primary);
-
 internal sealed record OpenWindow(Identity Key,string Title,string App,string? Path,Area Bounds,Monitor? Monitor,Guid DesktopId,bool? CurrentDesktop,bool Minimized,bool Maximized,bool Lost,bool Topmost);
 internal sealed class WindowRegistry
 {
@@ -39,42 +37,42 @@ internal sealed class WindowRegistry
             Native.Require(Native.EnumWindows((h,_)=>{handles.Add(h);return true;},0),"Unable to enumerate windows.");
             foreach(var h in handles)
             {
-            try
-            {
-                if(!Native.IsWindowVisible(h)) continue;
-                var cls=Native.Class(h);
-                if(cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") continue;
-                var ex=Native.GetWindowLongPtr(h,-20).ToInt64();
-                bool app=(ex&0x40000)!=0;
-                if(!app && ((ex&0x80)!=0 || Native.GetWindow(h,4)!=0)) continue;
-                if((ex&0x08000000)!=0) continue;
-                var title=Native.Title(h);
-                if(string.IsNullOrWhiteSpace(title)) continue;
-                Native.GetWindowThreadProcessId(h,out uint pid);
-                if(pid==Environment.ProcessId || pid==0) continue;
-                var desktop=desktops.Identify(h);
-                if(Native.DwmGetWindowAttribute(h,14,out int cloaked,sizeof(int))==0 && cloaked!=0
-                    && (desktop.Current!=false || (cloaked&2)==0 || (cloaked&1)!=0)) continue;
-                if(!processCache.TryGetValue(pid,out var info))
+                try
                 {
-                    using var p=Process.GetProcessById((int)pid);
-                    string? path=null;
-                    try { path=p.MainModule?.FileName; } catch(Win32Exception) { } catch(InvalidOperationException) { }
-                    info=(p.ProcessName,path); processCache[pid]=info;
+                    if(!Native.IsWindowVisible(h)) continue;
+                    var cls=Native.Class(h);
+                    if(cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") continue;
+                    var ex=Native.GetWindowLongPtr(h,-20).ToInt64();
+                    bool app=(ex&0x40000)!=0;
+                    if(!app && ((ex&0x80)!=0 || Native.GetWindow(h,4)!=0)) continue;
+                    if((ex&0x08000000)!=0) continue;
+                    var title=Native.Title(h);
+                    if(string.IsNullOrWhiteSpace(title)) continue;
+                    Native.GetWindowThreadProcessId(h,out uint pid);
+                    if(pid==Environment.ProcessId || pid==0) continue;
+                    var desktop=desktops.Identify(h);
+                    if(Native.DwmGetWindowAttribute(h,14,out int cloaked,sizeof(int))==0 && cloaked!=0
+                        && (desktop.Current!=false || (cloaked&2)==0 || (cloaked&1)!=0)) continue;
+                    if(!processCache.TryGetValue(pid,out var info))
+                    {
+                        using var p=Process.GetProcessById((int)pid);
+                        string? path=null;
+                        try { path=p.MainModule?.FileName; } catch(Win32Exception) { } catch(InvalidOperationException) { }
+                        info=(p.ProcessName,path); processCache[pid]=info;
+                    }
+                    var key=WindowIdentity.TryGet(h);
+                    if(key is null || key.Pid!=pid)continue;
+                    title=Native.Title(h);
+                    if(string.IsNullOrWhiteSpace(title))continue;
+                    var rect=Native.Bounds(h);
+                    bool min=Native.IsIconic(h),max=Native.IsZoomed(h);
+                    var mon=monitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
+                    bool lost=Geometry.IsLost(rect,monitors.Select(m=>m.Work));
+                    if(WindowIdentity.IsAlive(key)) result.Add(new(key,title,info.Name,info.Path,rect,mon,desktop.Id,desktop.Current,min,max,lost,(ex&8)!=0));
                 }
-                var key=WindowIdentity.TryGet(h);
-                if(key is null || key.Pid!=pid)continue;
-                title=Native.Title(h);
-                if(string.IsNullOrWhiteSpace(title))continue;
-                var rect=Native.Bounds(h);
-                bool min=Native.IsIconic(h),max=Native.IsZoomed(h);
-                var mon=monitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
-                bool lost=Geometry.IsLost(rect,monitors.Select(m=>m.Work));
-                if(WindowIdentity.IsAlive(key)) result.Add(new(key,title,info.Name,info.Path,rect,mon,desktop.Id,desktop.Current,min,max,lost,(ex&8)!=0));
-            }
-            catch(ArgumentException) { }
-            catch(InvalidOperationException) { }
-            catch(Win32Exception) { }
+                catch(ArgumentException) { }
+                catch(InvalidOperationException) { }
+                catch(Win32Exception) { }
             }
         });
         return result;

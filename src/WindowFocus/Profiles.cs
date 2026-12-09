@@ -15,11 +15,12 @@ internal sealed class UserSettings
 internal sealed class Profiles
 {
     private readonly object gate=new();
-    private readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowFocus","settings.json");
+    private readonly string path;
     private UserSettings state=new();
     public string? LoadError {get;private set;}
-    public Profiles()
+    public Profiles(string? settingsPath = null)
     {
+        path = Path.GetFullPath(settingsPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowFocus","settings.json"));
         try
         {
             if(File.Exists(path)) state=Read(path);

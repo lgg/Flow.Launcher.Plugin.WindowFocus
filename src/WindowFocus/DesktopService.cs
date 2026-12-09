@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using WindowsDesktop;
-using System.Diagnostics;
 
 namespace WindowFocus;
 
@@ -19,6 +18,19 @@ internal sealed class DesktopService
     private static IManager Manager => (IManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"),true)!)!;
     private const string RegistryPath=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
     public IReadOnlyList<DesktopInfo> List()
+    {
+        try
+        {
+            var list=VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
+            if(list.Length>0)return list;
+        }
+        catch(Exception ex) when(ex is COMException or NotSupportedException or TypeInitializationException or InvalidOperationException or System.Reflection.TargetInvocationException or TypeLoadException or InvalidCastException)
+        {
+            // The documented COM API can remain usable when the internal desktop interface changes between Windows builds.
+        }
+        return ReadRegistry();
+    }
+    private static IReadOnlyList<DesktopInfo> ReadRegistry()
     {
         using var key=Registry.CurrentUser.OpenSubKey(RegistryPath);
         var bytes=key?.GetValue("VirtualDesktopIDs") as byte[] ?? Array.Empty<byte>();
@@ -47,7 +59,13 @@ internal sealed class DesktopService
     public void SwitchTo(nint h)
     {
         var info=Identify(h);
-        if(info.Current!=false) return;
+        if(info.Current==true) return;
+        if(info.Current is null)
+        {
+            if(Native.DwmGetWindowAttribute(h,14,out int cloaked,sizeof(int))==0 && (cloaked&2)!=0)
+                throw new InvalidOperationException("Windows could not identify the virtual desktop for this hidden window.");
+            return;
+        }
         var target=VirtualDesktop.FromHwnd(h) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
         target.Switch();
         for(int i=0;i<20;i++)

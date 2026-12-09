@@ -207,6 +207,7 @@ public static class Program
                     }) && inspected,"Optional themed dialog is visible, editable and cancelable");
                 }
                 Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Canceling themed dialogs preserves the name");
+                Assert(hostApi.Errors.IsEmpty,"Inline and dialog actions complete without logged plugin exceptions");
                 hostWindow.Close();
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");
             }
@@ -231,13 +232,19 @@ public static class Program
     {
         public TextBox? QueryBox {get;set;}
         public bool Dark {get;set;}
+        public System.Collections.Concurrent.ConcurrentQueue<string> Errors {get;}=new();
         protected override object? Invoke(MethodInfo? targetMethod,object?[]? args)
         {
             if(targetMethod?.Name=="IsApplicationDarkTheme")return Dark;
             if(targetMethod?.Name=="ChangeQuery" && QueryBox is not null && args is {Length:>0} && args[0] is string query)QueryBox.Text=query;
-            if(targetMethod?.Name=="LogException")Console.Error.WriteLine(string.Join(" ",args??Array.Empty<object>()));
+            if(targetMethod?.Name=="LogException")
+            {
+                string message=string.Join(" ",args??Array.Empty<object>());
+                Errors.Enqueue(message);
+                Console.Error.WriteLine(message);
+            }
             var type=targetMethod?.ReturnType;
-            return type is not null && type.IsValueType?Activator.CreateInstance(type):null;
+            return type is not null && type!=typeof(void) && type.IsValueType?Activator.CreateInstance(type):null;
         }
     }
 

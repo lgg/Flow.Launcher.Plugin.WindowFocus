@@ -4,7 +4,7 @@
 
 # Window Focus
 
-**Find, name, focus and recover open windows**
+**Name windows, build workspaces, and switch layouts**
 
 A [Flow Launcher](https://www.flowlauncher.com/) plugin for multi-monitor workspaces and virtual desktops
 
@@ -16,6 +16,9 @@ A [Flow Launcher](https://www.flowlauncher.com/) plugin for multi-monitor worksp
 
 ## Features
 
+- Native visual workspace editor with actual monitor topology, grid/freeform zones and ordered stacks
+- Save, duplicate, import/export and explicitly apply layouts; undo the last applied layout
+- Durable window profiles, Inbox, manual rebinding and configurable ignore rules
 - Search windows by title, app, custom name, group, monitor or virtual desktop
 - Rename windows directly in Flow Launcher, with resumable drafts, or use a themed dialog
 - Assign private names and favorites to individual windows without changing their titles
@@ -33,7 +36,7 @@ Requires Flow Launcher **2.1.4+** and Windows 10 (2004+) or Windows 11, x64
 3. Ensure `plugin.json` is at the root of that folder, then restart Flow Launcher
 4. Enter `wf` to search
 
-For upgrades, replace the existing Window Focus plugin files while Flow Launcher is closed. Local settings are stored in `%LOCALAPPDATA%\WindowFocus\settings.json`.
+For upgrades, replace the existing Window Focus plugin files while Flow Launcher is closed, or update through a compatible GitHub release-based plugin manager (ghpm). Use the release ZIP, not the source archive. Local settings are stored in `%LOCALAPPDATA%\WindowFocus\settings.json`. Version 2.0 automatically migrates 1.x settings and preserves a `settings.json.v1.bak` backup.
 
 ## Usage
 
@@ -51,6 +54,13 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 | `wf last` | Previous active window |
 | `wf recover all` | Recover lost windows on the current desktop |
 | `wf new chrome` | Open a supported new application window |
+| `wf workspace` | Open the native workspace editor |
+| `wf windows` / `wf inbox` / `wf unnamed` | Browse inventory and review new or unmatched windows |
+| `wf ignored` | Manage ignore rules |
+| `wf layouts` / `wf layout "Work"` | Select a saved layout and explicitly apply it |
+| `wf capture` | Capture the current named-window arrangement as a draft |
+| `wf undo` | Restore verified placements from the last Apply |
+| `wf stack next` / `wf stack prev` | Raise another available member of an applied zone |
 | `wf diagnostics` | Display local diagnostics |
 
 Press **Enter** to focus a search result. To rename a window, right-click its result (default keyboard shortcut **Ctrl+O**) and select **Name / rename window**, or use `wf rename` and press Enter on the desired window. Click a window, open Flow Launcher on that monitor, type `wf rename` and press Enter to name the suggested last active window. Type the name in Flow's query box after `wf edit name` (the existing alias is selected), then choose **Save name** (Enter). Choose **Edit group** to change the optional group, or **Cancel rename** to discard changes. An empty name resets the alias. After saving, click the next window and reopen Flow: a preserved `wf rename` query refreshes automatically and selects the latest active window on that monitor. If Flow closes, reopen `wf rename` and choose **Resume rename**. Drafts are kept in memory until saved or canceled, not across a launcher restart. Resume or discard the current draft before naming another window.
@@ -61,9 +71,17 @@ The separate light/dark editor remains available in plugin settings under **Use 
 - **Bring here** — center it on the cursor monitor; cross-desktop moves require advanced actions
 - **Recover** — restore and center it on a monitor without moving it to another desktop
 
-Aliases persist while the original window remains alive, including across Flow Launcher restarts. Monitor names and preferences can be exported; live aliases cannot be transferred to different windows. No telemetry or browser extension; administrator rights are not required. Use normal, non-elevated Flow Launcher.
+### Workspaces
 
-Search is read-only and uses a short-lived snapshot, with no background polling or private desktop API initialization. Advanced cross-desktop actions are off by default because they use undocumented Windows shell interfaces. Enable them explicitly in plugin settings only if needed. Windows and applications may restrict individual window actions. `wf diagnostics` shows scan counts, latency and desktop support.
+1. Click each window and use `wf rename` to give it a private name.
+2. Open `wf workspace`. Create a preset or capture the current layout. Select monitors and zones; drag windows from the inventory or use **Assign to zone**. Grid mode supports up to 5×5 cells; Freeform supports movable/resizable rectangles. An occupied zone can stack, split or swap its members.
+3. **Save preset** changes the stored layout only. Drafts are autosaved and restored after closing or restarting. **Apply saved** moves verified windows on the current virtual desktop; `wf layout "Work"` is the quick equivalent. **Undo Apply** attempts to restore their previous placements. The default is to leave unassigned windows alone.
+4. Review `wf inbox` for new, unnamed and unavailable profiles. Rebind a closed window's profile to an explicitly selected live window; similar titles or the same executable never authorize an automatic match. An ignored profile stays visible in the editor but is not moved.
+5. In a stack, inactive windows remain underneath the active member. Use the editor or `wf stack next`/`prev` to switch. Late-window handling defaults to Manual; Automatic or Confirm is separately enabled per preset.
+
+Profiles and their names survive closing the original window. Live binding remains trustworthy only while the original window identity is verified. Portable preset exports omit live HWNDs, application paths and classes; alias/group names are deliberately included. Monitor names and global preferences can also be exported separately. No telemetry or browser extension; administrator rights are not required. Use normal, non-elevated Flow Launcher.
+
+Search is read-only and uses a short-lived snapshot, with no background polling or private desktop API initialization. Workspace uses documented desktop membership and only watches extra window events for an explicitly active Automatic/Confirm preset. Unverifiable monitor IDs are session-only and require explicit remapping after topology changes. Applications may refuse resizing or activation, and unsupported stack restoration is reported rather than forced. Layout undo expires after 24 hours. Advanced cross-desktop actions are off by default because they use undocumented Windows shell interfaces. Enable them explicitly in plugin settings only if needed. Windows and applications may restrict individual window actions. `wf diagnostics` shows scan counts, latency and desktop support.
 
 ## Development
 
@@ -72,6 +90,6 @@ dotnet run --project tests/WindowFocus.Tests -c Release
 dotnet publish src/WindowFocus/WindowFocus.csproj -c Release -o artifacts/WindowFocus
 ```
 
-[Manual verification](docs/manual-verification.md) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+[Manual verification](docs/manual-verification.md) · [Workspace architecture and migration](docs/workspace-architecture.md) · [Third-party notices](THIRD-PARTY-NOTICES.md)
 
 Inspired by [Window Walker](https://github.com/taooceros/Flow.Plugin.WindowWalker) and [Window Manager](https://github.com/Jack251970/Flow.Launcher.Plugin.WindowManager).

@@ -54,6 +54,14 @@ Assert(Geometry.PlacementMatches(new(-1455,125,-447,925),new(-1460,120,-460,920)
 Assert(!Geometry.PlacementMatches(new(-1800,100,-800,900),new(-1460,120,-460,920)),"Visible window at wrong position is not a successful move");
 Assert(!Geometry.PlacementMatches(new(-1460,120,-260,920),new(-1460,120,-460,920)),"Requested size change must be verified");
 Assert(!Geometry.PlacementMatches(default,new(-1460,120,-460,920)),"Unknown placement is not a successful move");
+Assert(Search.TryRenameQuery("rename",out var emptyRename) && emptyRename=="","Bare rename enters naming mode");
+Assert(Search.TryRenameQuery(" ReName   chrome m2 ",out var filteredRename) && filteredRename=="chrome m2","Rename supports normal window filters");
+Assert(!Search.TryRenameQuery("\"rename\"",out _),"Quoted rename is a literal search");
+Assert(!Search.TryRenameQuery("renamed",out _),"Rename prefix does not reserve unrelated names");
+Assert(!ScanPolicy.NeedsRefresh(false,1,1,1999,1000),"Rapid typing reuses the native snapshot");
+Assert(ScanPolicy.NeedsRefresh(false,1,1,2000,1000),"Snapshot expires after one second");
+Assert(ScanPolicy.NeedsRefresh(true,1,1,1001,1000),"Explicit refresh bypasses cache");
+Assert(ScanPolicy.NeedsRefresh(false,2,1,1001,1000),"Explicit window operations invalidate the snapshot");
 NativeIdentityTests.Run(Assert);
 StaWorkerTests.Run(Assert);
 Console.WriteLine("All Window Focus tests passed.");

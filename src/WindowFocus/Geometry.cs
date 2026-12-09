@@ -13,13 +13,15 @@ internal static class Geometry
     public static bool IsLost(Area window, IEnumerable<Area> screens)
     {
         if (!window.Valid) return false;
-        var available = screens.Where(s => s.Valid).ToArray();
-        if(available.Length==0) return false;
-        return !available.Any(s =>
+        bool available=false;
+        foreach(var screen in screens)
         {
-            var overlap = window.Intersect(s);
-            return overlap.Width >= Math.Min(64, window.Width) && overlap.Height >= Math.Min(32, window.Height);
-        });
+            if(!screen.Valid)continue;
+            available=true;
+            var overlap=window.Intersect(screen);
+            if(overlap.Width>=Math.Min(64,window.Width) && overlap.Height>=Math.Min(32,window.Height))return false;
+        }
+        return available;
     }
 
     public static Area Center(Area window, Area work)

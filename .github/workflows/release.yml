@@ -73,13 +73,13 @@ jobs:
           $plugin = (Resolve-Path artifacts/installed/Flow.Launcher.Plugin.WindowFocus.dll).Path
           dotnet build tests/WindowFocus.PackageTests/WindowFocus.PackageTests.csproj -c Release -p:TreatWarningsAsErrors=true -o artifacts/package-tests
           if ($LASTEXITCODE -ne 0) { throw 'Package test build failed' }
-          foreach ($mode in @('unbound','default','loadfile')) {
+          foreach ($mode in @('safe','unbound','default','loadfile')) {
             dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe $mode
             if ($LASTEXITCODE -ne 0) { throw "Installed package dependency test failed: $mode" }
           }
           Remove-Item artifacts/installed/VirtualDesktop.dll
           dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe missing
-          if ($LASTEXITCODE -ne 0) { throw 'Optional dependency fallback test failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Safe search without optional desktop library failed' }
       - name: Publish GitHub release
         if: github.ref == 'refs/heads/master'
         shell: pwsh

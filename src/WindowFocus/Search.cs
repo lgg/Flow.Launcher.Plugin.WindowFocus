@@ -5,6 +5,21 @@ internal readonly record struct SearchTerm(string Value, bool Literal);
 
 internal static class Search
 {
+    public static bool TryRenameQuery(string query,out string filter)
+    {
+        query=query.Trim();
+        const string command="rename";
+        if(query.Equals(command,StringComparison.OrdinalIgnoreCase))
+        {
+            filter="";return true;
+        }
+        if(query.Length>command.Length && query.StartsWith(command,StringComparison.OrdinalIgnoreCase) && char.IsWhiteSpace(query[command.Length]))
+        {
+            filter=query[command.Length..].Trim();return true;
+        }
+        filter=query;return false;
+    }
+
     public static IEnumerable<SearchTerm> Parse(string query)
     {
         var value = new System.Text.StringBuilder();
@@ -30,10 +45,12 @@ internal static class Search
 
     public static bool HasLostFilter(string query) => Parse(query).Any(t => !t.Literal && t.Value.Equals("lost", StringComparison.OrdinalIgnoreCase));
 
-    public static int? Score(SearchItem w, string query, bool preferNamed)
+    public static int? Score(SearchItem w,string query,bool preferNamed) => Score(w,Parse(query).ToArray(),preferNamed);
+
+    public static int? Score(SearchItem w,IReadOnlyList<SearchTerm> terms,bool preferNamed)
     {
         int score = 100 + (w.Favorite ? 70 : 0) + (preferNamed && w.Named ? 45 : 0) + (w.Recent ? 20 : 0) + (w.Current ? 5 : 0);
-        foreach (var term in Parse(query))
+        foreach (var term in terms)
         {
             string t = term.Value.ToLowerInvariant();
             if (!term.Literal)

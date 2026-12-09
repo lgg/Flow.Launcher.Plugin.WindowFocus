@@ -62,7 +62,8 @@ jobs:
             $expected = @(Get-ChildItem artifacts/WindowFocus -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/') } | Sort-Object)
             $actual = @($archive.Entries | Where-Object { $_.Name } | ForEach-Object { $_.FullName.Replace('\', '/') } | Sort-Object)
             if (Compare-Object $expected $actual -CaseSensitive) { throw 'Archive contents differ from the published plugin' }
-            if ($actual -match '(^|/)Flow\.Launcher\.Plugin\.dll
+            if ($actual -match '(^|/)Flow\.Launcher\.Plugin\.dll$') { throw 'Archive contains a host SDK assembly' }
+          } finally { $archive.Dispose() }
           $hash = (Get-FileHash "artifacts/$zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zip" | Set-Content "artifacts/$zip.sha256" -Encoding ascii
           "VERSION=$($plugin.Version)" >> $env:GITHUB_ENV

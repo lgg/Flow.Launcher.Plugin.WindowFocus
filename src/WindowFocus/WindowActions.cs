@@ -7,6 +7,14 @@ internal sealed class WindowActions
 {
     private readonly DesktopService desktops;
     public WindowActions(DesktopService desktops) => this.desktops=desktops;
+    public static OpenWindow Bind(OpenWindow w)
+    {
+        if(w.Key.Marker!=0){Check(w);return w;}
+        if(!WindowIdentity.IsAlive(w.Key) || !string.Equals(Native.Title(w.Key.Handle),w.Title,StringComparison.Ordinal))
+            throw new InvalidOperationException("The selected window changed. Search again.");
+        var key=WindowIdentity.Bind(w.Key) ?? throw new InvalidOperationException("This window cannot be safely identified. It may be elevated or closed.");
+        return w with{Key=key};
+    }
     public static nint Check(OpenWindow w)
     {
         if(w.Key.Marker==0 || !WindowIdentity.IsAlive(w.Key)) throw new InvalidOperationException("The selected window has closed, changed, or cannot be safely identified. Search again; elevated windows may restrict access.");
@@ -14,6 +22,7 @@ internal sealed class WindowActions
     }
     public void Focus(OpenWindow w)
     {
+        w=Bind(w);
         var h=Check(w);
         desktops.SwitchTo(w.Key);
         Check(w);
@@ -36,6 +45,7 @@ internal sealed class WindowActions
     }
     public void Show(OpenWindow w,int command)
     {
+        w=Bind(w);
         var h=Check(w);
         bool wasMinimized=Native.IsIconic(h);
         bool already=command switch { 6=>Native.IsIconic(h),3=>!Native.IsIconic(h)&&Native.IsZoomed(h),9=>!Native.IsIconic(h)&&!Native.IsZoomed(h),_=>false };
@@ -52,6 +62,7 @@ internal sealed class WindowActions
     }
     public void Position(OpenWindow w,Monitor target,bool center)
     {
+        w=Bind(w);
         var h=Check(w);
         var liveMonitors=WindowRegistry.Monitors();
         target=liveMonitors.FirstOrDefault(m=>m.Handle==target.Handle && m.Device==target.Device)
@@ -123,6 +134,7 @@ internal sealed class WindowActions
     public void Recover(OpenWindow w,Monitor target) => Position(w,target,true);
     public void CenterOnOwnMonitor(OpenWindow w)
     {
+        w=Bind(w);
         var h=Check(w);
         var monitors=WindowRegistry.Monitors();
         nint handle=0;
@@ -131,6 +143,7 @@ internal sealed class WindowActions
     }
     public bool RecoverIfLost(OpenWindow w,Monitor target)
     {
+        w=Bind(w);
         var h=Check(w);
         if(Native.IsIconic(h) || desktops.Identify(h).Current!=true) return false;
         bool lost=false;
@@ -142,13 +155,15 @@ internal sealed class WindowActions
     }
     public void Bring(OpenWindow w,Monitor target)
     {
+        w=Bind(w);
         desktops.BringHere(w.Key);
         Position(w,target,true);
         Focus(w);
     }
-    public void MoveDesktop(OpenWindow w,Guid id) => desktops.Move(w.Key,id);
+    public void MoveDesktop(OpenWindow w,Guid id) => desktops.Move(Bind(w).Key,id);
     public void Topmost(OpenWindow w,bool enabled)
     {
+        w=Bind(w);
         var h=Check(w);
         if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==enabled)return;
         Native.Require(Native.SetWindowPos(h,new nint(enabled?-1:-2),0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to change always-on-top.");
@@ -160,7 +175,7 @@ internal sealed class WindowActions
         }
         throw new InvalidOperationException("Windows did not change always-on-top.");
     }
-    public void Close(OpenWindow w) => Native.Require(Native.PostMessage(Check(w),0x0010,0,0),"Unable to request window close.");
+    public void Close(OpenWindow w) => Native.Require(Native.PostMessage(Check(Bind(w)),0x0010,0,0),"Unable to request window close.");
     public static bool IsLaunchSupported(OpenWindow w) => w.Path is not null &&
         w.App.ToLowerInvariant() is "chrome" or "msedge" or "firefox" or "explorer" or "brave" or "vivaldi" or "notepad" or "code";
     public static bool CanLaunch(OpenWindow w) => IsLaunchSupported(w) && File.Exists(w.Path);

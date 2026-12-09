@@ -11,6 +11,7 @@ internal sealed class UserSettings
     public Dictionary<string,string> MonitorNames {get;set;}=new(StringComparer.OrdinalIgnoreCase);
     public bool PreferNamed {get;set;}=true;
     public bool CurrentOnly {get;set;}
+    public bool AdvancedDesktopActions {get;set;}
 }
 internal sealed class Profiles
 {
@@ -52,6 +53,11 @@ internal sealed class Profiles
     }
     public bool PreferNamed => Volatile.Read(ref state).PreferNamed;
     public bool CurrentOnly => Volatile.Read(ref state).CurrentOnly;
+    public bool AdvancedDesktopActions => Volatile.Read(ref state).AdvancedDesktopActions;
+    public void SetAdvancedDesktopActions(bool enabled)
+    {
+        lock(gate){var next=Clone();next.AdvancedDesktopActions=enabled;Commit(next);}
+    }
     public void Set(Identity k,Profile p)
     {
         if(k.Marker==0 || !WindowIdentity.IsAlive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
@@ -83,6 +89,7 @@ internal sealed class Profiles
                 throw new InvalidOperationException("Choose a separate export file; the active settings file contains live aliases.");
             var next=Clone();
             next.Profiles.Clear();
+            next.AdvancedDesktopActions=false;
             Write(destination,next);
         }
     }
@@ -92,10 +99,11 @@ internal sealed class Profiles
         {
             var next=Read(source);
             next.Profiles=new(state.Profiles);
+            next.AdvancedDesktopActions=state.AdvancedDesktopActions;
             Commit(next);
         }
     }
-    private UserSettings Clone()=>new(){Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly};
+    private UserSettings Clone()=>new(){Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions};
     private void Commit(UserSettings next)
     {
         foreach(var key in next.Profiles.Keys.ToArray())

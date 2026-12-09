@@ -30,10 +30,12 @@ internal static class Search
 
     public static bool HasLostFilter(string query) => Parse(query).Any(t => !t.Literal && t.Value.Equals("lost", StringComparison.OrdinalIgnoreCase));
 
-    public static int? Score(SearchItem w, string query, bool preferNamed)
+    public static int? Score(SearchItem w,string query,bool preferNamed) => Score(w,Parse(query).ToArray(),preferNamed);
+
+    public static int? Score(SearchItem w,IReadOnlyList<SearchTerm> terms,bool preferNamed)
     {
         int score = 100 + (w.Favorite ? 70 : 0) + (preferNamed && w.Named ? 45 : 0) + (w.Recent ? 20 : 0) + (w.Current ? 5 : 0);
-        foreach (var term in Parse(query))
+        foreach (var term in terms)
         {
             string t = term.Value.ToLowerInvariant();
             if (!term.Literal)

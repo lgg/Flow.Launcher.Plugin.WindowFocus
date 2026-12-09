@@ -4,6 +4,8 @@ namespace WindowFocus;
 
 internal sealed record Identity(nint Handle, uint Pid, uint Thread, long Started, long Marker)
 {
+    public bool SameWindow(Identity other) => Handle==other.Handle && Pid==other.Pid && Thread==other.Thread && Started==other.Started;
+    public Identity Observation => this with { Marker=0 };
     public string RecordKey => FormattableString.Invariant($"{Handle.ToInt64():X}:{Pid}:{Thread}:{Started}:{Marker:X}");
 
     public static bool TryParse(string value, out Identity? identity)

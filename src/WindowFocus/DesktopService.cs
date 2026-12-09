@@ -18,19 +18,11 @@ internal sealed class DesktopService : IDisposable
     }
     private static IManager Manager => (IManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"),true)!)!;
     private const string RegistryPath=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
-    private long nextInternalAttempt;
     private VirtualDesktopBinding? binding;
-    public Exception? LastListingError {get;private set;}
+    public bool AdvancedEnabled {get;set;}
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void EnsureBinding() => binding ??= new VirtualDesktopBinding(typeof(VirtualDesktop).Assembly);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private IReadOnlyList<DesktopInfo> ListNative()
-    {
-        EnsureBinding();
-        return VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
-    }
 
     public void Dispose()
     {
@@ -40,29 +32,22 @@ internal sealed class DesktopService : IDisposable
     public string ListingStatus {get;private set;}="Not queried";
     public IReadOnlyList<DesktopInfo> List()
     {
-        if(Environment.TickCount64>=nextInternalAttempt)
+        try
         {
-            try
-            {
-                var list=ListNative();
-                LastListingError=null;
-                if(list.Count>0){ListingStatus="Shell desktop API";return list;}
-                ListingStatus="Shell API returned no desktops; registry fallback";
-                nextInternalAttempt=Environment.TickCount64+10000;
-            }
-            catch(Exception ex) when(ex is not OutOfMemoryException and not AccessViolationException and not StackOverflowException)
-            {
-                LastListingError=ex;
-                nextInternalAttempt=Environment.TickCount64+10000;
-                ListingStatus=$"Registry fallback ({ex.GetType().Name})";
-            }
+            var list=ReadRegistry();
+            ListingStatus=list.Count>0?"Registry metadata (read-only)":"Desktop names unavailable";
+            return list;
         }
-        try { return ReadRegistry(); }
         catch(Exception ex) when(ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException)
         {
-            ListingStatus=$"Desktop discovery unavailable ({ex.GetType().Name})";
+            ListingStatus=$"Desktop metadata unavailable ({ex.GetType().Name})";
             return Array.Empty<DesktopInfo>();
         }
+    }
+
+    private void RequireAdvanced()
+    {
+        if(!AdvancedEnabled)throw new InvalidOperationException("Cross-desktop actions are disabled for stability. Switch desktops manually, or explicitly enable advanced desktop actions in Window Focus settings.");
     }
     private static IReadOnlyList<DesktopInfo> ReadRegistry()
     {
@@ -74,6 +59,7 @@ internal sealed class DesktopService : IDisposable
         for(int i=0;i+16<=bytes.Length;i+=16)
         {
             var id=new Guid(bytes.AsSpan(i,16));
+            if(id==Guid.Empty || list.Any(d=>d.Id==id))continue;
             using var nameKey=key?.OpenSubKey("Desktops\\"+id.ToString("B"));
             var name=nameKey?.GetValue("Name") as string;
             list.Add(new(id,list.Count+1,string.IsNullOrWhiteSpace(name)?$"Desktop {list.Count+1}":name));
@@ -132,6 +118,7 @@ internal sealed class DesktopService : IDisposable
                 throw new InvalidOperationException("Windows could not identify the virtual desktop for this hidden window.");
             return;
         }
+        RequireAdvanced();
         SwitchNative(key);
     }
 
@@ -153,6 +140,7 @@ internal sealed class DesktopService : IDisposable
     {
         var h=Require(key);
         if(Identify(h).Current==true) return;
+        RequireAdvanced();
         BringNative(key);
     }
 
@@ -168,6 +156,7 @@ internal sealed class DesktopService : IDisposable
     public void Move(Identity key,Guid id)
     {
         Require(key);
+        RequireAdvanced();
         MoveNative(key,id);
     }
 

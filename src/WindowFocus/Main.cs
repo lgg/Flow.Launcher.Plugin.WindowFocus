@@ -26,6 +26,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private string inputKeyword="wf";
     private string lastActionKeyword="wf";
     private long visibilityEpoch;
+    private long renameRefreshEpoch;
     private bool visibilitySubscribed;
 
     private void CaptureRenameInput(object sender,TextChangedEventArgs e)
@@ -123,6 +124,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 int separator=text.IndexOf(' ');
                 if(separator<0 || !text[..separator].Equals(Volatile.Read(ref lastActionKeyword),StringComparison.OrdinalIgnoreCase))return;
                 if(!Search.TryRenameQuery(text[(separator+1)..],out _))return;
+                Interlocked.Exchange(ref renameRefreshEpoch,epoch);
                 context.API.ReQuery(true);
             }
             catch(Exception ex)
@@ -270,6 +272,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 PostUi(()=>{if(renameSession.Current is null)DetachRenameInput();});
             }
             if(rename && pending is not null)return PendingRenameResults(pending,keyword);
+            long resultEpoch=Volatile.Read(ref renameRefreshEpoch);
             nint renameMonitor=rename?recent.RenameMonitor():0;
             var (windows,ds)=Snapshot(query.IsReQuery,token);
             if(!rename && q.Equals("last",StringComparison.OrdinalIgnoreCase))
@@ -304,7 +307,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 var item=new SearchItem(profile.Alias,w.Title,w.App,profile.Group,profiles.MonitorName(w.Monitor),d?.Name??"",
                     w.Monitor?.Number??0,d?.Number??0,profile.Alias.Length>0,profile.Favorite,w.Lost,w.Minimized,w.CurrentDesktop==true,recent.IsRecent(w.Key));
                 int? score=Search.Score(item,terms,profiles.PreferNamed);
-                if(score.HasValue) list.Add(WindowResult(w,d,score.Value,rename,keyword));
+                if(score.HasValue) list.Add(WindowResult(w,d,score.Value,rename,keyword,resultEpoch));
             }
             if(rename)
             {
@@ -340,7 +343,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     }
     private static Result Information(string title,string subtitle)=>new(){Title=title,SubTitle=subtitle,IcoPath=Icon,Score=1000,Action=_=>false};
 
-    private Result WindowResult(OpenWindow w,DesktopInfo? d,int score,bool rename=false,string keyword="wf")
+    private Result WindowResult(OpenWindow w,DesktopInfo? d,int score,bool rename=false,string keyword="wf",long resultEpoch=0)
     {
         var p=profiles.Get(w.Key);
         string location=d is null?(w.CurrentDesktop==true?"Current desktop":"Desktop ?"):$"D{d.Number} · {d.Name}";
@@ -349,7 +352,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         string display=p.Alias.Length>0?p.Alias:w.Title;
         return new(){Title=rename?"Rename: "+display:display,SubTitle=subtitle,IcoPath=Icon,
             Score=score,RecordKey=(rename?"rename:":"")+w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=new WindowContext(w,keyword),
-            AsyncAction=_=>rename?PerformWorkflowAsync(()=>BeginRenameAsync(w,keyword)):PerformAsync(()=>actions.Focus(w))};
+            AsyncAction=_=>rename?PerformWorkflowAsync(()=>BeginRenameAsync(w,keyword,resultEpoch)):PerformAsync(()=>actions.Focus(w))};
     }
 
     public List<Result> LoadContextMenus(Result selectedResult)
@@ -433,8 +436,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }).ConfigureAwait(false);
     }
 
-    private async Task<bool> BeginRenameAsync(OpenWindow w,string keyword)
+    private async Task<bool> BeginRenameAsync(OpenWindow w,string keyword,long? resultEpoch=null)
     {
+        if(resultEpoch.HasValue && resultEpoch.Value!=Volatile.Read(ref renameRefreshEpoch))
+            return false;
         if(profiles.UseDialogEditor && renameSession.Current is null)return await EditProfileAsync(w).ConfigureAwait(false);
         var selected=await worker.RunAsync(()=>{
             if(SyncDraft() is { } existing && WindowIdentity.MatchesHandle(existing.Target))

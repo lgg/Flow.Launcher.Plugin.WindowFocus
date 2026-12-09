@@ -195,7 +195,12 @@ public static class Program
                 Assert(hostApi.RequeryCount==beforeReopen+1 && hostApi.LastReselect,"Reopening the unchanged rename command requests exactly one refresh and first-result selection");
                 Assert(refreshed?.FirstOrDefault()?.Title=="Rename: "+SecondFixtureTitle,"Reopening prioritizes the newly focused second window without editing the query");
                 Assert(queryBox.Text=="wf rename","Refresh leaves the saved command unchanged");
+                Assert(!Execute(rename) && queryBox.Text=="wf rename","A stale result from the preceding opening cannot rename the old window");
                 hostApi.SetVisible(false);
+                hostApi.SetVisible(true);
+                hostApi.SetVisible(false);
+                DrainVisibility();
+                Assert(hostApi.RequeryCount==beforeReopen+1,"An opening canceled by an immediate hide cannot refresh hidden results");
                 queryBox.Text="wf chrome";
                 hostApi.SetVisible(true);
                 DrainVisibility();

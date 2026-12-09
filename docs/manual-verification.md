@@ -1,0 +1,21 @@
+# Windows integration verification
+
+Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher installed. Automated core tests do not substitute for these interactive tests.
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Two Chrome windows with identical titles | Assign different aliases; switch tabs and restart Flow; aliases remain attached to the original live windows |
+| Close one named window and open another | New window must not inherit the previous name |
+| Four displays with different DPI and negative coordinates | Monitor numbering and filtering correct; moves and recovery use visible work areas |
+| Disconnect a display with a window outside visible work area | Only off-screen windows appear under lost; recovery does not move healthy windows |
+| Minimized and maximized windows | Focus restores minimized; transfer preserves maximized state where supported |
+| Two virtual desktops | Focus changes desktop without moving the window; bring here changes desktop explicitly; move to desktop does not switch the active desktop |
+| Elevated window | Marker/activation failure is surfaced; no elevation prompt or unsafe automatic reassignment |
+| Close action | Confirmation before WM_CLOSE; unsaved document prompts remain under application control |
+| Preview | Live thumbnail for visible window; fallback message if unavailable; no leaked thumbnail after close |
+| Restart Flow | Preferences persist; no orphan hooks; previously closed windows do not appear |
+| Export/import | Monitor aliases and options round-trip without exporting window identities |
+| Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
+| Malformed settings | Original is preserved on next successful write, and error is displayed |
+
+Release gate: core tests and package build must pass. Record actual interactive verification separately; do not mark it as passed without testing.

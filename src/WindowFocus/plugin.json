@@ -1,0 +1,14 @@
+{
+  "ID": "A1F70BC16D534EACB73128390F864DF2",
+  "ActionKeywords": [
+    "wf"
+  ],
+  "Name": "Window Focus",
+  "Description": "Search, name, switch, move, and recover open windows across multiple monitors and virtual desktops.",
+  "Author": "lgg",
+  "Version": "1.0.0",
+  "Language": "csharp",
+  "Website": "https://github.com/lgg/Flow.Launcher.Plugin.WindowFocus",
+  "ExecuteFileName": "Flow.Launcher.Plugin.WindowFocus.dll",
+  "IcoPath": "Images/icon.png"
+}

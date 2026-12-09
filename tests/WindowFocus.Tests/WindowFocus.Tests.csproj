@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/WindowFocus/Geometry.cs" Link="Geometry.cs" />
+    <Compile Include="../../src/WindowFocus/Search.cs" Link="Search.cs" />
+  </ItemGroup>
+</Project>

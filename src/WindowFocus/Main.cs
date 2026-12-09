@@ -80,11 +80,16 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(dispatcher.CheckAccess())action();else dispatcher.Invoke(action);
     }
-    private void Notify(string message)
+    private void PostUi(Action action)
     {
-        if(!disposed && !dispatcher.HasShutdownStarted)
-            OnUi(()=>context.API.ShowMsg("Window Focus",message));
+        if(disposed || dispatcher.HasShutdownStarted)return;
+        _=dispatcher.InvokeAsync(()=>{
+            if(disposed)return;
+            try { action(); }
+            catch(Exception ex) { context.API.LogException(nameof(Main),"UI notification failed",ex); }
+        });
     }
+    private void Notify(string message) => PostUi(()=>context.API.ShowMsg("Window Focus",message));
 
     private async ValueTask<bool> PerformAsync(Action action,bool hide=true)
     {
@@ -114,9 +119,11 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     public async Task<List<Result>> QueryAsync(Query query,CancellationToken token)
     {
         if(disposed)return new();
+        token.ThrowIfCancellationRequested();
         Volatile.Write(ref lastQuery,query.TrimmedQuery);
         try { return await worker.RunAsync(()=>QueryCore(query,token),token).ConfigureAwait(false); }
         catch(ObjectDisposedException) when(disposed) { return new(); }
+        catch(OperationCanceledException) when(disposed) { return new(); }
     }
 
     private List<Result> QueryCore(Query query,CancellationToken token)
@@ -188,8 +195,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
 
     public List<Result> LoadContextMenus(Result selectedResult)
     {
-        if(selectedResult.ContextData is not OpenWindow w) return new();
-        if(!Native.IsWindow(w.Key.Handle)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
+        if(disposed || selectedResult.ContextData is not OpenWindow w) return new();
+        if(!WindowIdentity.MatchesHandle(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
         if(w.Key.Marker==0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
@@ -198,7 +205,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             Command(p.Alias.Length>0?"Rename window":"Name window","Private alias, independent of the application's title",()=>EditProfile(w),false),
             Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Favorite=!profiles.Get(w.Key).Favorite});RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),
-            Command("Center on its monitor","Keep its desktop and center within the work area",()=>actions.Recover(w,w.Monitor??WindowRegistry.CurrentMonitor())),
+            Command("Center on its monitor","Keep its desktop and center within the work area",()=>actions.CenterOnOwnMonitor(w)),
             Command("Bring here","Move to the current desktop and cursor monitor, then focus",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
             Command("Preview window","Display a live DWM thumbnail when available",()=>{WindowActions.Check(w);OnUi(()=>PreviewWindow.ShowPreview(w));},false),
             Command("Restore","Return to normal or previous maximized state",()=>actions.Show(w,9)),
@@ -208,7 +215,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             Command("Copy original title","Copy the current application title",()=>{var title=Native.Title(WindowActions.Check(w));OnUi(()=>Clipboard.SetText(title));},false)
         };
         if(p.Alias.Length>0)list.Insert(2,Command("Reset name","Remove the alias without modifying the window",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Alias=""});RefreshResults();},false));
-        if(WindowActions.CanLaunch(w))list.Add(Command("New application window","Launch a new window for this application",()=>actions.NewWindow(w)));
+        if(WindowActions.IsLaunchSupported(w))list.Add(Command("New application window","Launch a new window for this application",()=>actions.NewWindow(w)));
         foreach(var monitor in Volatile.Read(ref monitors))
         {
             var target=monitor;
@@ -230,7 +237,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private void RefreshResults()
     {
         Invalidate();
-        if(!disposed)OnUi(()=>context.API.ChangeQuery(Volatile.Read(ref lastQuery),true));
+        PostUi(()=>context.API.ChangeQuery(Volatile.Read(ref lastQuery),true));
     }
 
     private void EditProfile(OpenWindow w)
@@ -262,7 +269,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         var (windows,ds)=Snapshot(true);
         var monitors=WindowRegistry.Monitors();
-        string text=$"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\n\n"+
+        string text=$"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\n\n"+
             string.Join("\n",monitors.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         OnUi(()=>{MessageBox.Show(text,"Window Focus diagnostics",MessageBoxButton.OK,MessageBoxImage.Information);});
     }
@@ -317,6 +324,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(disposed)return;
         disposed=true;
-        worker?.Stop(()=>recent?.Dispose());
+        if(worker is not null)
+        {
+            worker.Stop(()=>recent?.Dispose());
+            _=worker.Completion.ContinueWith(t=>context.API.LogException(nameof(Main),"Native worker shutdown failed",t.Exception!.GetBaseException()),CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
+        }
     }
 }

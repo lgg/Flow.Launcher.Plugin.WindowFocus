@@ -15,7 +15,7 @@ internal sealed class WindowActions
     public void Focus(OpenWindow w)
     {
         var h=Check(w);
-        desktops.SwitchTo(h);
+        desktops.SwitchTo(w.Key);
         Check(w);
         if(Native.IsIconic(h))
         {
@@ -38,13 +38,13 @@ internal sealed class WindowActions
     {
         var h=Check(w);
         bool wasMinimized=Native.IsIconic(h);
-        bool already=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h)&&!Native.IsZoomed(h),_=>false };
+        bool already=command switch { 6=>Native.IsIconic(h),3=>!Native.IsIconic(h)&&Native.IsZoomed(h),9=>!Native.IsIconic(h)&&!Native.IsZoomed(h),_=>false };
         if(already)return;
         Native.ShowWindowAsync(h,command);
         for(int i=0;i<20;i++)
         {
             if(!WindowIdentity.IsAlive(w.Key)) throw new InvalidOperationException("The window closed.");
-            bool success=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h)&&(wasMinimized||!Native.IsZoomed(h)),_=>false };
+            bool success=command switch { 6=>Native.IsIconic(h),3=>!Native.IsIconic(h)&&Native.IsZoomed(h),9=>!Native.IsIconic(h)&&(wasMinimized||!Native.IsZoomed(h)),_=>false };
             if(success) return;
             Thread.Sleep(15);
         }
@@ -59,6 +59,7 @@ internal sealed class WindowActions
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=Native.IsZoomed(h);
             if(minimized||maximized) Show(w,9);
+            maximized|=Native.IsZoomed(h);
             if(Native.IsZoomed(h)) Show(w,9);
             Check(w);
             var bounds=Native.Bounds(h);
@@ -92,6 +93,14 @@ internal sealed class WindowActions
         });
     }
     public void Recover(OpenWindow w,Monitor target) => Position(w,target,true);
+    public void CenterOnOwnMonitor(OpenWindow w)
+    {
+        var h=Check(w);
+        var monitors=WindowRegistry.Monitors();
+        nint handle=0;
+        Native.InPhysicalPixels(()=>handle=Native.MonitorFromWindow(h,2));
+        Position(w,monitors.FirstOrDefault(m=>m.Handle==handle)??WindowRegistry.CurrentMonitor(),true);
+    }
     public bool RecoverIfLost(OpenWindow w,Monitor target)
     {
         var h=Check(w);
@@ -105,11 +114,11 @@ internal sealed class WindowActions
     }
     public void Bring(OpenWindow w,Monitor target)
     {
-        desktops.BringHere(Check(w));
+        desktops.BringHere(w.Key);
         Position(w,target,true);
         Focus(w);
     }
-    public void MoveDesktop(OpenWindow w,Guid id) => desktops.Move(Check(w),id);
+    public void MoveDesktop(OpenWindow w,Guid id) => desktops.Move(w.Key,id);
     public void Topmost(OpenWindow w)
     {
         var h=Check(w);
@@ -124,8 +133,9 @@ internal sealed class WindowActions
         throw new InvalidOperationException("Windows did not change always-on-top.");
     }
     public void Close(OpenWindow w) => Native.Require(Native.PostMessage(Check(w),0x0010,0,0),"Unable to request window close.");
-    public static bool CanLaunch(OpenWindow w) => w.Path is not null && File.Exists(w.Path) &&
+    public static bool IsLaunchSupported(OpenWindow w) => w.Path is not null &&
         w.App.ToLowerInvariant() is "chrome" or "msedge" or "firefox" or "explorer" or "brave" or "vivaldi" or "notepad" or "code";
+    public static bool CanLaunch(OpenWindow w) => IsLaunchSupported(w) && File.Exists(w.Path);
     public void NewWindow(OpenWindow w)
     {
         Check(w);

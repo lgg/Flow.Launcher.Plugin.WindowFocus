@@ -17,29 +17,37 @@ internal sealed class DesktopService
     }
     private static IManager Manager => (IManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"),true)!)!;
     private const string RegistryPath=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
+    private long nextInternalAttempt;
+    public string ListingStatus {get;private set;}="Not queried";
     public IReadOnlyList<DesktopInfo> List()
     {
+        if(Environment.TickCount64>=nextInternalAttempt)
         try
         {
             var list=VirtualDesktop.GetDesktops().Select((d,i)=>new DesktopInfo(d.Id,i+1,string.IsNullOrWhiteSpace(d.Name)?$"Desktop {i+1}":d.Name)).ToArray();
-            if(list.Length>0)return list;
+            if(list.Length>0){ListingStatus="Shell desktop API";return list;}
+            ListingStatus="Shell API returned no desktops; registry fallback";
         }
         catch(Exception ex) when(ex is COMException or NotSupportedException or TypeInitializationException or InvalidOperationException or System.Reflection.TargetInvocationException or TypeLoadException or InvalidCastException)
         {
-            // The documented COM API can remain usable when the internal desktop interface changes between Windows builds.
+            nextInternalAttempt=Environment.TickCount64+10000;
+            ListingStatus=$"Registry fallback ({ex.GetType().Name})";
         }
         return ReadRegistry();
     }
     private static IReadOnlyList<DesktopInfo> ReadRegistry()
     {
         using var key=Registry.CurrentUser.OpenSubKey(RegistryPath);
-        var bytes=key?.GetValue("VirtualDesktopIDs") as byte[] ?? Array.Empty<byte>();
+        using var process=System.Diagnostics.Process.GetCurrentProcess();
+        using var session=Registry.CurrentUser.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{process.SessionId}\VirtualDesktops");
+        var bytes=key?.GetValue("VirtualDesktopIDs") as byte[] ?? session?.GetValue("VirtualDesktopIDs") as byte[] ?? Array.Empty<byte>();
         var list=new List<DesktopInfo>();
         for(int i=0;i+16<=bytes.Length;i+=16)
         {
             var id=new Guid(bytes.AsSpan(i,16));
             using var nameKey=key?.OpenSubKey("Desktops\\"+id.ToString("B"));
-            list.Add(new(id,list.Count+1,nameKey?.GetValue("Name") as string ?? $"Desktop {list.Count+1}"));
+            var name=nameKey?.GetValue("Name") as string;
+            list.Add(new(id,list.Count+1,string.IsNullOrWhiteSpace(name)?$"Desktop {list.Count+1}":name));
         }
         return list;
     }
@@ -56,8 +64,14 @@ internal sealed class DesktopService
         catch(Exception ex) when(ex is COMException or InvalidCastException or TypeLoadException) { return (Guid.Empty,null); }
         finally { if(m is not null) Marshal.ReleaseComObject(m); }
     }
-    public void SwitchTo(nint h)
+    private static nint Require(Identity key)
     {
+        if(key.Marker==0 || !WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window is no longer available.");
+        return key.Handle;
+    }
+    public void SwitchTo(Identity key)
+    {
+        var h=Require(key);
         var info=Identify(h);
         if(info.Current==true) return;
         if(info.Current is null)
@@ -67,27 +81,30 @@ internal sealed class DesktopService
             return;
         }
         var target=VirtualDesktop.FromHwnd(h) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
+        Require(key);
         target.Switch();
         for(int i=0;i<20;i++)
         {
-            if(Identify(h).Current==true) return;
+            if(Identify(Require(key)).Current==true) return;
             Thread.Sleep(25);
         }
         throw new InvalidOperationException("Windows did not switch to the target desktop.");
     }
-    public void BringHere(nint h)
+    public void BringHere(Identity key)
     {
+        var h=Require(key);
         if(Identify(h).Current==true) return;
-        VirtualDesktop.MoveToDesktop(h,VirtualDesktop.Current);
-        for(int i=0;i<20;i++){if(Identify(h).Current==true)return;Thread.Sleep(25);}
+        var target=VirtualDesktop.Current;
+        VirtualDesktop.MoveToDesktop(Require(key),target);
+        for(int i=0;i<20;i++){if(Identify(Require(key)).Current==true)return;Thread.Sleep(25);}
         throw new InvalidOperationException("Windows did not move the window to the current desktop.");
     }
-    public void Move(nint h,Guid id)
+    public void Move(Identity key,Guid id)
     {
         var target=VirtualDesktop.GetDesktops().FirstOrDefault(d=>d.Id==id) ?? throw new InvalidOperationException("The desktop no longer exists.");
-        if(VirtualDesktop.IsPinnedWindow(h)) throw new InvalidOperationException("This window is pinned to every desktop.");
-        VirtualDesktop.MoveToDesktop(h,target);
-        for(int i=0;i<20;i++){if(Identify(h).Id==id)return;Thread.Sleep(25);}
+        if(VirtualDesktop.IsPinnedWindow(Require(key))) throw new InvalidOperationException("This window is pinned to every desktop.");
+        VirtualDesktop.MoveToDesktop(Require(key),target);
+        for(int i=0;i<20;i++){if(Identify(Require(key)).Id==id)return;Thread.Sleep(25);}
         throw new InvalidOperationException("Windows did not move the window to the selected desktop.");
     }
 }

@@ -41,15 +41,17 @@ internal sealed class Profiles
     private static string Key(Identity k) => k.RecordKey;
     public Profile Get(Identity k)
     {
-        lock(gate) return k.Marker!=0 && state.Profiles.TryGetValue(Key(k),out var p)?p:new();
+        var current=Volatile.Read(ref state);
+        return k.Marker!=0 && current.Profiles.TryGetValue(Key(k),out var p)?p:new();
     }
     public string MonitorName(Monitor? m)
     {
         if(m is null) return "Monitor ?";
-        lock(gate) return state.MonitorNames.TryGetValue(m.Device,out var n)?$"M{m.Number} · {n}":$"M{m.Number}";
+        var current=Volatile.Read(ref state);
+        return current.MonitorNames.TryGetValue(m.Device,out var n)?$"M{m.Number} · {n}":$"M{m.Number}";
     }
-    public bool PreferNamed {get {lock(gate)return state.PreferNamed;}}
-    public bool CurrentOnly {get {lock(gate)return state.CurrentOnly;}}
+    public bool PreferNamed => Volatile.Read(ref state).PreferNamed;
+    public bool CurrentOnly => Volatile.Read(ref state).CurrentOnly;
     public void Set(Identity k,Profile p)
     {
         if(k.Marker==0 || !WindowIdentity.IsAlive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
@@ -102,7 +104,7 @@ internal sealed class Profiles
         }
         if(LoadError is not null && File.Exists(path)) File.Copy(path,path+".invalid-"+DateTime.UtcNow.Ticks);
         Write(path,next);
-        state=next;
+        Volatile.Write(ref state,next);
         LoadError=null;
     }
     private static void Write(string destination,UserSettings value)

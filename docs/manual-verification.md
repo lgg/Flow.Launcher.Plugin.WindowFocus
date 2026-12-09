@@ -1,10 +1,11 @@
 # Windows integration verification
 
-Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher installed. Automated core tests do not substitute for these interactive tests.
+Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher 2.1.4 or newer installed. Automated core tests do not substitute for these interactive tests.
 
 | Scenario | Expected behavior |
 | --- | --- |
 | Two Chrome windows with identical titles | Assign different aliases; switch tabs and restart Flow; aliases remain attached to the original live windows |
+| Identical titles and aliases | Both results have independent Flow history keys and target the correct window |
 | Close one named window and open another | New window must not inherit the previous name |
 | Four displays with different DPI and negative coordinates | Monitor numbering and filtering correct; moves and recovery use visible work areas |
 | Disconnect a display with a window outside visible work area | Only off-screen windows appear under lost; recovery does not move healthy windows |
@@ -15,6 +16,7 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Preview | Live thumbnail for visible window; fallback message if unavailable; no leaked thumbnail after close |
 | Restart Flow | Preferences persist; no orphan hooks; previously closed windows do not appear |
 | Export/import | Monitor aliases and options round-trip without exporting window identities |
+| Bulk recovery confirmation | A window moved back on-screen while confirmation is open is not moved again |
 | Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
 | Malformed settings | Original is preserved on next successful write, and error is displayed |
 

@@ -7,6 +7,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/release.yml'
+      - 'THIRD-PARTY-NOTICES.md'
+      - 'licenses/**'
   workflow_dispatch:
 
 permissions:
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '9.0.x'
       - name: Run core regression tests
         shell: pwsh
         run: dotnet run --project tests/WindowFocus.Tests/WindowFocus.Tests.csproj -c Release
@@ -39,6 +41,9 @@ jobs:
           $plugin = Get-Content src/WindowFocus/plugin.json -Raw | ConvertFrom-Json
           $project = [xml](Get-Content src/WindowFocus/WindowFocus.csproj -Raw)
           if ($plugin.Version -ne $project.Project.PropertyGroup.Version) { throw 'Version mismatch' }
+          $dllVersion = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path (Join-Path artifacts/WindowFocus $plugin.ExecuteFileName)).Path).Version.ToString(3)
+          if ($dllVersion -ne $plugin.Version) { throw 'Assembly version mismatch' }
+          if ($plugin.MinimumAppVersion -ne '2.1.4') { throw 'Unexpected minimum Flow Launcher version' }
           foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath)) {
             if (!(Test-Path (Join-Path artifacts/WindowFocus $file))) { throw "Missing $file" }
           }
@@ -59,5 +64,5 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           gh release view "v$env:VERSION" 2>$null
           if ($LASTEXITCODE -eq 0) { throw 'Release version already exists; bump the version rather than overwrite it' }
-          gh release create "v$env:VERSION" "artifacts/$env:ZIP" "artifacts/$env:ZIP.sha256" --target "$env:GITHUB_SHA" --title "Window Focus $env:VERSION" --notes "Initial release of Window Focus. Core automated tests and package build passed. Interactive Windows 10/11 and multi-monitor verification is tracked separately in docs/manual-verification.md."
+          gh release create "v$env:VERSION" "artifacts/$env:ZIP" "artifacts/$env:ZIP.sha256" --target "$env:GITHUB_SHA" --title "Window Focus $env:VERSION" --generate-notes --latest
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

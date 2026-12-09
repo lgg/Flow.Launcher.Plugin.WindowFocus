@@ -115,9 +115,10 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
                 return launches.Count==0?new(){Information("No supported application","Try chrome, msedge, firefox, explorer, brave, vivaldi, notepad or code")}:launches;
             }
             var list=new List<Result>();
+            bool includeLost=Search.HasLostFilter(q);
             foreach(var w in windows)
             {
-                if(profiles.CurrentOnly && w.CurrentDesktop==false && !Search.HasLostFilter(q)) continue;
+                if(profiles.CurrentOnly && w.CurrentDesktop==false && !includeLost) continue;
                 var profile=profiles.Get(w.Key);
                 var d=ds.FirstOrDefault(x=>x.Id==w.DesktopId);
                 var item=new SearchItem(profile.Alias,w.Title,w.App,profile.Group,profiles.MonitorName(w.Monitor),d?.Name??"",
@@ -207,7 +208,6 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
         if(MessageBox.Show($"Recover {windows.Count} lost window(s) to {profiles.MonitorName(monitor)}?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
         var approved=windows.Select(w=>w.Key).ToHashSet();
         windows=Snapshot(true).Windows.Where(w=>approved.Contains(w.Key) && w.Lost && !w.Minimized && w.CurrentDesktop==true).ToList();
-        monitor=WindowRegistry.CurrentMonitor();
         int success=0;
         var errors=new List<string>();
         foreach(var w in windows)

@@ -41,7 +41,7 @@ internal sealed record WorkspacePreset(Guid Id,string Name,long Revision,List<Mo
     OutsidePolicy Outside=OutsidePolicy.Keep,string? OutsideMonitor=null,MissingMonitorPolicy Missing=MissingMonitorPolicy.Skip,
     LatePolicy Late=LatePolicy.Manual,int Gap=0,bool Undo=true,Guid? Focus=null);
 internal sealed record WorkspaceDraft(WorkspacePreset Preset,long BaseRevision);
-internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bounds,bool Minimized,bool Maximized,int ZOrder);
+internal sealed record PlacementSnapshot(string Binding,string MonitorId,Area Bounds,bool Minimized,bool Maximized,int ZOrder,bool Topmost=false);
 internal sealed record WorkspaceUndo(DateTimeOffset Created,List<PlacementSnapshot> Windows);
 internal sealed class WorkspaceState
 {

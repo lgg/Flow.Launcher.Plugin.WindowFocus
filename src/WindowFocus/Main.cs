@@ -81,7 +81,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     public List<Result> Query(Query query)
     {
         if(disposed) return new();
-        Volatile.Write(ref lastQuery, query.RawQuery);
+        Volatile.Write(ref lastQuery, query.TrimmedQuery);
         try
         {
             var (windows,ds)=Snapshot();

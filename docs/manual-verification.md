@@ -21,6 +21,8 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Open a rename or preview dialog | Native discovery remains available; closing or canceling the dialog does not leave the worker blocked |
 | Cancel bulk recovery | No window is moved and the launcher stays open |
 | Import monitor names | Open settings refreshes monitor labels immediately |
+| Rename or favorite a window | Refresh the current query, preserve selection where possible, and never replace the query with an earlier one |
+| New application window | A result remains usable if its source window closes but the supported executable is still installed |
 | Rapid query changes | Obsolete scans are canceled and the latest query returns correct results |
 | Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
 | Malformed settings | Original is preserved on next successful write, and error is displayed |

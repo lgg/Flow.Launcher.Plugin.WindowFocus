@@ -50,7 +50,7 @@ For upgrades, replace the existing Window Focus plugin files while Flow Launcher
 | `wf new chrome` | Open a supported new application window |
 | `wf diagnostics` | Display local diagnostics |
 
-Press **Enter** to focus a window or open its context menu for additional actions.
+Press **Enter** to focus a window. Open its context menu to rename it, manage favorites or perform other actions. Monitor 1 is the primary display.
 
 - **Focus** — switch to the window without rearranging your workspace
 - **Bring here** — move it to the current desktop and cursor monitor

@@ -101,6 +101,7 @@ Assert(session.Confirm(oversized.Revision)==null,"Overlength draft cannot be sav
 Assert(!session.Cancel(groupUpdate.Revision) && session.Cancel(oversized.Revision) && session.Current is null,"Cancel is revision checked and clears draft");
 var nextDraft=session.Start(identity with{Marker=999},"Another window","","");
 Assert(nextDraft.SessionId!=firstDraft.SessionId && session.Confirm(firstDraft.Revision)==null,"New session rejects old confirmation");
+WorkspaceModelTests.Run(Assert);
 NativeIdentityTests.Run(Assert);
 StaWorkerTests.Run(Assert);
 Console.WriteLine("All Window Focus tests passed.");

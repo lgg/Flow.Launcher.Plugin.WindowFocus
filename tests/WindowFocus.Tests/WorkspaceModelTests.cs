@@ -1,0 +1,65 @@
+using System.IO;
+using WindowFocus;
+
+internal static class WorkspaceModelTests
+{
+    public static void Run(Action<bool,string> assert)
+    {
+        var work=new Area(-1001,-700,0,0);
+        var grid=WorkspaceGeometry.Grid(5,5);
+        assert(grid.Count==25,"Workspace 25 cell grid");
+        var pixels=grid.Select(z=>z.Rect.ToPixels(work)).ToArray();
+        assert(pixels.Sum(a=>(long)a.Width*a.Height)==(long)work.Width*work.Height,"Odd size grid exactly covers negative work area");
+        assert(pixels.All(a=>a.Intersect(work)==a),"Grid stays in work area");
+        var weighted=WorkspaceGeometry.Grid(1,2,null,new[]{1.0,3.0});
+        assert(weighted[0].Rect.Width==.25&&weighted[1].Rect.Width==.75,"Unequal grid proportions");
+        var merged=WorkspaceGeometry.Merge(weighted);
+        assert(merged.Rect==new NormalRect(0,0,1,1),"Merge contiguous grid");
+        var split=WorkspaceGeometry.Split(merged,true,.25);
+        assert(split.First.Rect.Width==.25&&split.Second.Rect.X==.25,"Split merged grid");
+        var capture=NormalRect.Capture(new(-1100,-800,-500,-350),work);
+        assert(capture.ToPixels(work)==new Area(-1001,-700,-500,-350),"Capture clips spanning windows");
+        Reject(()=>new NormalRect(double.NaN,0,1,1).ToPixels(work),assert,"Reject nonfinite geometry");
+        Reject(()=>WorkspaceGeometry.Merge(new[]{grid[0],grid[6]}),assert,"Reject noncontiguous merge");
+        var id=Guid.NewGuid();
+        var ws=new WorkspaceState();
+        ws.Profiles.Add(new(id,new Profile("Same"),null));
+        var preset=new WorkspacePreset(Guid.NewGuid(),"Layout",0,new(){new("display",LayoutMode.Grid,5,5,grid)});
+        preset=WorkspaceGeometry.Assign(preset,id,grid[0].Id);
+        preset=WorkspaceGeometry.Assign(preset,id,grid[1].Id);
+        ws.Presets.Add(preset);
+        ws.Validate();
+        assert(preset.Layouts[0].Zones[0].Stack.Count==0&&preset.Layouts[0].Zones[1].Active==id,"Reassignment never duplicates profile");
+        var second=Guid.NewGuid();
+        ws.Profiles.Add(new(second,new Profile("Same"),null));
+        preset=WorkspaceGeometry.Assign(preset,second,grid[1].Id);
+        ws.Presets[0]=preset;ws.Validate();
+        assert(preset.Layouts[0].Zones[1].Stack.SequenceEqual(new[]{id,second}),"Same alias profiles stack independently");
+        ws.Profiles.Add(ws.Profiles[0]);
+        Reject(ws.Validate,assert,"Reject duplicate durable IDs");
+        string folder=Path.Combine(Path.GetTempPath(),"WindowFocus-workspace-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"settings.json");
+            File.WriteAllText(path,"{\"Profiles\":{\"4D2:22:33:4567:37A\":{\"Alias\":\"Work\",\"Group\":\"Dev\",\"Favorite\":true}},\"MonitorNames\":{\"test\":\"Main\"}}");
+            var store=new Profiles(path);
+            var migrated=store.ReadWorkspace().Profiles.Single();
+            assert(migrated.Details.Alias=="Work"&&File.Exists(path+".v1.bak"),"Migrate closed legacy profile and retain original");
+            assert(new Profiles(path).ReadWorkspace().Profiles.Single().Id==migrated.Id,"Migration is idempotent");
+            store.EditWorkspace(state=>state.Draft=new(new(Guid.NewGuid(),"Draft",0,new()),0));
+            assert(new Profiles(path).ReadWorkspace().Draft?.Preset.Name=="Draft","Draft survives restart");
+            var read=store.ReadWorkspace();read.Profiles.Clear();
+            assert(store.ReadWorkspace().Profiles.Count==1,"Read snapshot cannot mutate store");
+            Reject(()=>store.EditWorkspace(state=>state.Profiles.Add(state.Profiles[0])),assert,"Invalid edit rejected");
+            assert(new Profiles(path).ReadWorkspace().Profiles.Count==1,"Invalid edit leaves disk intact");
+        }
+        finally { if(Directory.Exists(folder))Directory.Delete(folder,true); }
+    }
+    private static void Reject(Action action,Action<bool,string> assert,string label)
+    {
+        bool rejected=false;
+        try{action();}catch(InvalidDataException){rejected=true;}
+        assert(rejected,label);
+    }
+}

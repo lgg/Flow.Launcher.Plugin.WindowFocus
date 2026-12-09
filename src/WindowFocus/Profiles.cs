@@ -8,6 +8,7 @@ internal sealed class UserSettings
 {
     public UserSettings() { }
     public Dictionary<string,Profile> Profiles {get;set;}=new();
+    public WorkspaceState? Workspace {get;set;}
     public Dictionary<string,string> MonitorNames {get;set;}=new(StringComparer.OrdinalIgnoreCase);
     public bool PreferNamed {get;set;}=true;
     public bool CurrentOnly {get;set;}
@@ -25,14 +26,33 @@ internal sealed class Profiles
         path = Path.GetFullPath(settingsPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowFocus","settings.json"));
         try
         {
-            if(File.Exists(path)) state=Read(path);
+            if(File.Exists(path))
+            {
+                state=Read(path);
+                if(state.Workspace is null)
+                {
+                    var migrated=Clone();
+                    migrated.Workspace=new WorkspaceState();
+                    foreach(var entry in migrated.Profiles)
+                        if(Identity.TryParse(entry.Key,out var key)&&key is not null)
+                            migrated.Workspace.Profiles.Add(new(Guid.NewGuid(),entry.Value,entry.Key));
+                    migrated.Workspace.Validate();
+                    string backup=path+".v1.bak";
+                    if(!File.Exists(backup))File.Copy(path,backup);
+                    Write(path,migrated);
+                    state=migrated;
+                }
+            }
+            else state.Workspace=new WorkspaceState();
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-        { LoadError=ex.Message; }
+        { state=new UserSettings{Workspace=new WorkspaceState()}; LoadError=ex.Message; }
     }
     private static UserSettings Read(string source)
     {
+        if(new FileInfo(source).Length>16*1024*1024)throw new InvalidDataException("Settings exceed 16 MiB.");
         var value=JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(source)) ?? throw new InvalidDataException("Settings are empty.");
+        value.Workspace?.Validate();
         if(value.Profiles is null || value.MonitorNames is null || value.Profiles.Values.Any(p=>p is null || p.Alias is null || p.Group is null) || value.MonitorNames.Values.Any(n=>n is null))
             throw new InvalidDataException("Invalid settings structure.");
         var normalized=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -71,6 +91,10 @@ internal sealed class Profiles
         {
             var next=Clone();
             if(p==new Profile()) next.Profiles.Remove(Key(k)); else next.Profiles[Key(k)]=p;
+            var ws=next.Workspace??=new WorkspaceState();
+            int index=ws.Profiles.FindIndex(x=>x.Binding==Key(k));
+            if(index>=0)ws.Profiles[index]=ws.Profiles[index] with{Details=p};
+            else if(p!=new Profile())ws.Profiles.Add(new(Guid.NewGuid(),p,Key(k)));
             Commit(next);
         }
     }
@@ -95,6 +119,7 @@ internal sealed class Profiles
                 throw new InvalidOperationException("Choose a separate export file; the active settings file contains live aliases.");
             var next=Clone();
             next.Profiles.Clear();
+            next.Workspace=null;
             next.AdvancedDesktopActions=false;
             Write(destination,next);
         }
@@ -105,17 +130,38 @@ internal sealed class Profiles
         {
             var next=Read(source);
             next.Profiles=new(state.Profiles);
+            next.Workspace=Clone().Workspace;
             next.AdvancedDesktopActions=state.AdvancedDesktopActions;
             Commit(next);
         }
     }
-    private UserSettings Clone()=>new(){Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions,UseDialogEditor=state.UseDialogEditor};
+    private UserSettings Clone()=>new(){Workspace=CopyWorkspace(state.Workspace),Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions,UseDialogEditor=state.UseDialogEditor};
+    private static WorkspaceState? CopyWorkspace(WorkspaceState? value)=>value is null?null:
+        JsonSerializer.Deserialize<WorkspaceState>(JsonSerializer.Serialize(value));
+    public WorkspaceState ReadWorkspace()
+    {
+        lock(gate)return CopyWorkspace(state.Workspace)??new WorkspaceState();
+    }
+    public void EditWorkspace(Action<WorkspaceState> edit)
+    {
+        lock(gate)
+        {
+            var next=Clone();
+            var workspace=next.Workspace??=new WorkspaceState();
+            edit(workspace);
+            workspace.Validate();
+            next.Profiles=workspace.Profiles.Where(p=>p.Binding is not null && p.Details!=new Profile())
+                .ToDictionary(p=>p.Binding!,p=>p.Details);
+            Commit(next);
+        }
+    }
     private void Commit(UserSettings next)
     {
         foreach(var key in next.Profiles.Keys.ToArray())
         {
             if(!Identity.TryParse(key,out var identity) || identity is null || !WindowIdentity.IsAlive(identity)) next.Profiles.Remove(key);
         }
+        next.Workspace?.Validate();
         if(LoadError is not null && File.Exists(path)) File.Copy(path,path+".invalid-"+DateTime.UtcNow.Ticks);
         Write(path,next);
         Volatile.Write(ref state,next);
@@ -126,7 +172,14 @@ internal sealed class Profiles
         var folder=Path.GetDirectoryName(Path.GetFullPath(destination))!;
         Directory.CreateDirectory(folder);
         string tmp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");
-        try { File.WriteAllText(tmp,JsonSerializer.Serialize(value,new JsonSerializerOptions{WriteIndented=true})); File.Move(tmp,destination,true); }
+        try
+        {
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(value,new JsonSerializerOptions{WriteIndented=true});
+            if(bytes.Length>16*1024*1024)throw new InvalidDataException("Settings exceed 16 MiB.");
+            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            { stream.Write(bytes);stream.Flush(true); }
+            File.Move(tmp,destination,true);
+        }
         finally { if(File.Exists(tmp)) File.Delete(tmp); }
     }
 }

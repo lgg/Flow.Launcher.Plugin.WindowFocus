@@ -57,6 +57,9 @@ internal static class NativeIdentityTests
             profiles.RenameMonitor(monitor,"Main");
             profiles.Options(false,true);
             assert(!profiles.AdvancedDesktopActions,"Advanced desktop integration defaults to disabled");
+            assert(!profiles.UseDialogEditor,"Inline naming is the default");
+            profiles.SetDialogEditor(true);
+            assert(new Profiles(path).UseDialogEditor,"Dialog preference persists");
             profiles.SetAdvancedDesktopActions(true);
             profiles.Export(exported);
             var portable=new Profiles(exported);

@@ -1,6 +1,7 @@
 using Flow.Launcher.Plugin;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using System.IO;
 using Microsoft.Win32;
@@ -13,8 +14,56 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     public Main() { }
     internal Main(string settingsPath) => this.settingsPath=settingsPath;
 
+    private sealed record WindowContext(OpenWindow Window,string Keyword);
     private const string Icon="Images/icon.png";
     private readonly DesktopService desktops=new();
+    private readonly RenameSession renameSession=new();
+    private sealed record CapturedInput(long SessionId,bool Group,string Value);
+    private CapturedInput? capturedInput;
+    private Window? inputHost;
+    private TextBox? inputBox;
+    private bool inputAttached;
+    private string inputKeyword="wf";
+
+    private void CaptureRenameInput(object sender,TextChangedEventArgs e)
+    {
+        if(e.OriginalSource is not TextBox box || box.Name!="QueryTextBox")return;
+        inputBox=box;
+        var draft=renameSession.Current;
+        if(draft is null)return;
+        string text=box.Text.TrimStart();
+        int separator=text.IndexOf(' ');
+        if(separator<0 || !text[..separator].Equals(inputKeyword,StringComparison.OrdinalIgnoreCase))return;
+        if(RenameSession.TryRead(text[(separator+1)..].TrimStart(),out bool group,out string value) && group==draft.EditingGroup)
+            Volatile.Write(ref capturedInput,new(draft.SessionId,group,value));
+    }
+
+    private void AttachRenameInput()
+    {
+        if(inputAttached)return;
+        inputHost=Application.Current?.MainWindow;
+        if(inputHost is null)return;
+        inputHost.AddHandler(TextBoxBase.TextChangedEvent,new TextChangedEventHandler(CaptureRenameInput),true);
+        inputAttached=true;
+    }
+
+    private void DetachRenameInput()
+    {
+        if(inputAttached)inputHost?.RemoveHandler(TextBoxBase.TextChangedEvent,new TextChangedEventHandler(CaptureRenameInput));
+        inputHost=null;
+        inputBox=null;
+        inputAttached=false;
+        Volatile.Write(ref capturedInput,null);
+    }
+
+    private RenameDraft? SyncDraft()
+    {
+        var draft=renameSession.Current;
+        var input=Volatile.Read(ref capturedInput);
+        if(draft is not null && input is not null && input.SessionId==draft.SessionId && input.Group==draft.EditingGroup)
+            return renameSession.Update(input.Group,input.Value);
+        return draft;
+    }
     private Profiles profiles=null!;
     private StaWorker worker=null!;
     private IReadOnlyList<Monitor> monitors=Array.Empty<Monitor>();
@@ -170,16 +219,36 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         try
         {
-            string q=(query.Search??"").Trim();
+            string raw=query.Search??"";
+            string keyword=string.IsNullOrWhiteSpace(query.ActionKeyword)?"wf":query.ActionKeyword;
+            token.ThrowIfCancellationRequested();
+            if(RenameSession.TryRead(raw.TrimStart(),out bool editingGroup,out string value))
+            {
+                var current=renameSession.Current;
+                var input=Volatile.Read(ref capturedInput);
+                if(current is not null && input is not null && input.SessionId==current.SessionId && input.Group==editingGroup)
+                    value=input.Value;
+                return RenameResults(renameSession.Update(editingGroup,value),keyword);
+            }
+            SyncDraft();
+            string q=raw.Trim();
             bool rename=Search.TryRenameQuery(q,out var renameFilter);
             if(rename)q=renameFilter;
+            var pending=renameSession.Current;
+            if(pending is not null && !WindowIdentity.MatchesHandle(pending.Target))
+            {
+                renameSession.Cancel(pending.Revision);
+                pending=null;
+                PostUi(()=>{if(renameSession.Current is null)DetachRenameInput();});
+            }
+            if(rename && pending is not null)return PendingRenameResults(pending,keyword);
             nint renameMonitor=rename?recent.RenameMonitor():0;
             var (windows,ds)=Snapshot(query.IsReQuery,token);
             if(!rename && q.Equals("last",StringComparison.OrdinalIgnoreCase))
             {
                 var previous=recent.Previous(windows);
                 return previous is null?new(){Information("No previous window","Activate at least two application windows first")}:
-                    new(){WindowResult(previous,ds.FirstOrDefault(d=>d.Id==previous.DesktopId),1000)};
+                    new(){WindowResult(previous,ds.FirstOrDefault(d=>d.Id==previous.DesktopId),1000,keyword:keyword)};
             }
             if(!rename && (q.StartsWith("new ",StringComparison.OrdinalIgnoreCase) || q.Equals("new",StringComparison.OrdinalIgnoreCase)))
             {
@@ -207,16 +276,16 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 var item=new SearchItem(profile.Alias,w.Title,w.App,profile.Group,profiles.MonitorName(w.Monitor),d?.Name??"",
                     w.Monitor?.Number??0,d?.Number??0,profile.Alias.Length>0,profile.Favorite,w.Lost,w.Minimized,w.CurrentDesktop==true,recent.IsRecent(w.Key));
                 int? score=Search.Score(item,terms,profiles.PreferNamed);
-                if(score.HasValue) list.Add(WindowResult(w,d,score.Value,rename));
+                if(score.HasValue) list.Add(WindowResult(w,d,score.Value,rename,keyword));
             }
             if(rename)
             {
                 token.ThrowIfCancellationRequested();
-                var preferred=recent.PreferredRename(list.Select(r=>r.ContextData).OfType<OpenWindow>(),renameMonitor);
+                var preferred=recent.PreferredRename(list.Select(r=>r.ContextData).OfType<WindowContext>().Select(c=>c.Window),renameMonitor);
                 foreach(var result in list)
                 {
                     result.AddSelectedCount=false;
-                    if(preferred is not null && ReferenceEquals(result.ContextData,preferred))
+                    if(preferred is not null && result.ContextData is WindowContext row && ReferenceEquals(row.Window,preferred))
                     {
                         result.Score=Result.MaxScore;
                         result.SubTitle="Last active on this monitor · "+result.SubTitle;
@@ -226,12 +295,12 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             }
             if(!rename && q.Length==0)
             {
-                string keyword=string.IsNullOrWhiteSpace(query.ActionKeyword)?"wf":query.ActionKeyword;
                 list.Add(new Result{Title="Name or rename a window",SubTitle="Last active window on this monitor first · wf rename",IcoPath=Icon,Score=1000,Action=_=>{context.API.ChangeQuery(keyword+" rename ",true);return false;}});
             }
+            if(q.Length==0 && pending is not null)list.AddRange(PendingRenameResults(pending,keyword));
             foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
                 foreach(var result in duplicate)
-                    if(result.ContextData is OpenWindow window){result.SubTitle+=$" · HWND {window.Key.Handle.ToInt64():X}";result.SubTitleToolTip=result.SubTitle;}
+                    if(result.ContextData is WindowContext row){result.SubTitle+=$" · HWND {row.Window.Key.Handle.ToInt64():X}";result.SubTitleToolTip=result.SubTitle;}
             return list.OrderByDescending(r=>r.Score).ThenBy(r=>r.Title,StringComparer.CurrentCultureIgnoreCase).ThenBy(r=>r.RecordKey,StringComparer.Ordinal).ToList();
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { throw; }
@@ -243,7 +312,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     }
     private static Result Information(string title,string subtitle)=>new(){Title=title,SubTitle=subtitle,IcoPath=Icon,Score=1000,Action=_=>false};
 
-    private Result WindowResult(OpenWindow w,DesktopInfo? d,int score,bool rename=false)
+    private Result WindowResult(OpenWindow w,DesktopInfo? d,int score,bool rename=false,string keyword="wf")
     {
         var p=profiles.Get(w.Key);
         string location=d is null?(w.CurrentDesktop==true?"Current desktop":"Desktop ?"):$"D{d.Number} · {d.Name}";
@@ -251,19 +320,20 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         string subtitle=string.Join(" · ",new[]{rename?"Enter to rename":"Right-click / Ctrl+O: rename",p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null,w.CurrentDesktop==false && !profiles.AdvancedDesktopActions && !rename?"Switch desktop manually":null}.OfType<string>());
         string display=p.Alias.Length>0?p.Alias:w.Title;
         return new(){Title=rename?"Rename: "+display:display,SubTitle=subtitle,IcoPath=Icon,
-            Score=score,RecordKey=(rename?"rename:":"")+w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=w,
-            AsyncAction=_=>rename?PerformWorkflowAsync(()=>EditProfileAsync(w)):PerformAsync(()=>actions.Focus(w))};
+            Score=score,RecordKey=(rename?"rename:":"")+w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=new WindowContext(w,keyword),
+            AsyncAction=_=>rename?PerformWorkflowAsync(()=>BeginRenameAsync(w,keyword)):PerformAsync(()=>actions.Focus(w))};
     }
 
     public List<Result> LoadContextMenus(Result selectedResult)
     {
-        if(disposed || selectedResult.ContextData is not OpenWindow w) return new();
+        if(disposed || selectedResult.ContextData is not WindowContext selection) return new();
+        var w=selection.Window;
         if(!WindowIdentity.MatchesHandle(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
         if(w.Key.Started<=0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
         {
-            WorkflowCommand("Name / rename window","Private alias, independent of the application's title",()=>EditProfileAsync(w)),
+            WorkflowCommand("Name / rename window","Private alias, independent of the application's title",()=>BeginRenameAsync(w,selection.Keyword)),
             Command("Focus window","Focus without rearranging windows",()=>actions.Focus(w)),
             Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{var key=WindowActions.Bind(w).Key;profiles.Set(key,profiles.Get(key) with{Favorite=!p.Favorite});RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),
@@ -271,7 +341,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             Command("Bring here",profiles.AdvancedDesktopActions?"Move to the current desktop and cursor monitor, then focus":"Center a window on the current desktop and cursor monitor",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
             WorkflowCommand("Preview window","Display a live DWM thumbnail when available",async ()=>{
                 var bound=await worker.RunAsync(()=>WindowActions.Bind(w)).ConfigureAwait(false);
-                await OnUiAsync(()=>PreviewWindow.ShowPreview(bound)).ConfigureAwait(false);
+                await OnUiAsync(()=>PreviewWindow.ShowPreview(bound,context.API.IsApplicationDarkTheme())).ConfigureAwait(false);
                 return false;
             }),
             Command("Restore","Return to normal or previous maximized state",()=>actions.Show(w,9)),
@@ -299,7 +369,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         list.Add(WorkflowCommand("Close window","Ask the application to close normally",async ()=>{
             var bound=await worker.RunAsync(()=>WindowActions.Bind(w)).ConfigureAwait(false);
             var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(bound))).ConfigureAwait(false);
-            if(await OnUiAsync(()=>MessageBox.Show($"Close {title}?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Question)).ConfigureAwait(false)==MessageBoxResult.Yes)
+            if(await OnUiAsync(()=>DialogTheme.Message("Close window",$"Close {title}?",context.API.IsApplicationDarkTheme(),true)).ConfigureAwait(false))
                 await worker.RunAsync(()=>actions.Close(bound)).ConfigureAwait(false);
             return false;
         }));
@@ -312,6 +382,120 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         PostUi(()=>{if(context.API.IsMainWindowVisible())context.API.ReQuery(false);});
     }
 
+    private List<Result> PendingRenameResults(RenameDraft draft,string keyword)
+    {
+        var resume=WorkflowCommand("Resume rename: "+draft.Title,"Unsaved draft · "+draft.Alias,()=>ResumeRenameAsync(keyword),1000000);
+        var discard=WorkflowCommand("Discard rename draft","Cancel before choosing another window",()=>CancelRenameAsync(draft.Revision,keyword),900000);
+        resume.AddSelectedCount=discard.AddSelectedCount=false;
+        return new(){resume,discard};
+    }
+
+    private async Task ShowRenameQueryAsync(RenameDraft draft,string keyword,bool selectValue=false)
+    {
+        await OnUiAsync(()=>{
+            inputKeyword=keyword;
+            AttachRenameInput();
+            Volatile.Write(ref capturedInput,null);
+            context.API.BackToQueryResults();
+            string prefix=keyword+" edit "+draft.Prompt+" ";
+            context.API.ChangeQuery(prefix+draft.Value,true);
+            context.API.FocusQueryTextBox();
+            if(selectValue && inputBox is { } box && box.Text==prefix+draft.Value)
+                box.Select(prefix.Length,draft.Value.Length);
+        }).ConfigureAwait(false);
+    }
+
+    private async Task<bool> BeginRenameAsync(OpenWindow w,string keyword)
+    {
+        if(profiles.UseDialogEditor && renameSession.Current is null)return await EditProfileAsync(w).ConfigureAwait(false);
+        var selected=await worker.RunAsync(()=>{
+            if(SyncDraft() is { } existing && WindowIdentity.MatchesHandle(existing.Target))
+                return (Draft:existing,New:false,SameWindow:existing.Target.SameWindow(w.Key));
+            var bound=WindowActions.Bind(w);
+            var p=profiles.Get(bound.Key);
+            return (Draft:renameSession.Start(bound.Key,Native.Title(bound.Key.Handle),p.Alias,p.Group),New:true,SameWindow:true);
+        }).ConfigureAwait(false);
+        if(!selected.SameWindow)return await ReturnToRenameAsync(keyword).ConfigureAwait(false);
+        await ShowRenameQueryAsync(selected.Draft,keyword,selected.New).ConfigureAwait(false);
+        return false;
+    }
+
+    private async Task<bool> ResumeRenameAsync(string keyword)
+    {
+        var draft=await worker.RunAsync(SyncDraft).ConfigureAwait(false);
+        if(draft is not null)await ShowRenameQueryAsync(draft,keyword).ConfigureAwait(false);
+        else return await ReturnToRenameAsync(keyword).ConfigureAwait(false);
+        return false;
+    }
+
+    private List<Result> RenameResults(RenameDraft? draft,string keyword)
+    {
+        if(draft is null)return new(){WorkflowCommand("No active rename draft","Choose a window first",()=>ReturnToRenameAsync(keyword))};
+        if(!WindowIdentity.MatchesHandle(draft.Target))
+        {
+            renameSession.Cancel(draft.Revision);
+            PostUi(()=>{if(renameSession.Current is null)DetachRenameInput();});
+            return new(){WorkflowCommand("Window has closed","Draft discarded; choose another window",()=>ReturnToRenameAsync(keyword))};
+        }
+        var valid=renameSession.Confirm(draft.Revision) is not null;
+        var list=new List<Result>();
+        if(valid)
+            list.Add(WorkflowCommand("Save name: "+(string.IsNullOrWhiteSpace(draft.Alias)?"(reset name)":draft.Alias.Trim()),
+                draft.Title+" · Group: "+(string.IsNullOrWhiteSpace(draft.Group)?"(none)":draft.Group.Trim())+" · Enter to apply",
+                ()=>SaveRenameAsync(draft.Revision,keyword),Result.MaxScore));
+        else list.Add(Information("Name and group must be at most 120 characters","Shorten the text before saving"));
+        list.Add(WorkflowCommand(draft.EditingGroup?"Edit name":"Edit group (optional)",
+            draft.EditingGroup?draft.Alias:draft.Group,()=>SwitchRenameFieldAsync(draft.Revision,!draft.EditingGroup,keyword),900));
+        list.Add(WorkflowCommand("Cancel rename","Discard the unsaved draft",()=>CancelRenameAsync(draft.Revision,keyword),800));
+        foreach(var result in list){result.AddSelectedCount=false;result.AutoCompleteText=keyword+" edit "+draft.Prompt+" "+draft.Value;}
+        return list;
+    }
+
+    private async Task<bool> ReturnToRenameAsync(string keyword)
+    {
+        await OnUiAsync(()=>{context.API.BackToQueryResults();context.API.ChangeQuery(keyword+" rename",true);context.API.FocusQueryTextBox();}).ConfigureAwait(false);
+        return false;
+    }
+
+    private async Task<bool> SwitchRenameFieldAsync(long revision,bool group,string keyword)
+    {
+        var draft=await worker.RunAsync(()=>{SyncDraft();return renameSession.SwitchField(revision,group);}).ConfigureAwait(false);
+        if(draft is not null)await ShowRenameQueryAsync(draft,keyword,true).ConfigureAwait(false);
+        else RefreshResults();
+        return false;
+    }
+
+    private async Task<bool> SaveRenameAsync(long revision,string keyword)
+    {
+        bool saved=await worker.RunAsync(()=>{
+            SyncDraft();
+            var draft=renameSession.Confirm(revision);
+            if(draft is null)return false;
+            profiles.Set(draft.Target,profiles.Get(draft.Target) with{Alias=draft.Alias.Trim(),Group=draft.Group.Trim()});
+            renameSession.Cancel(revision);
+            Invalidate();
+            return true;
+        }).ConfigureAwait(false);
+        if(saved)
+        {
+            await OnUiAsync(()=>{DetachRenameInput();context.API.ChangeQuery(keyword+" rename",true);}).ConfigureAwait(false);
+            return true;
+        }
+        RefreshResults();
+        return false;
+    }
+
+    private async Task<bool> CancelRenameAsync(long revision,string keyword)
+    {
+        if(await worker.RunAsync(()=>renameSession.Cancel(revision)).ConfigureAwait(false))
+        {
+            await OnUiAsync(DetachRenameInput).ConfigureAwait(false);
+            return await ReturnToRenameAsync(keyword).ConfigureAwait(false);
+        }
+        RefreshResults();
+        return false;
+    }
+
     private async Task<bool> EditProfileAsync(OpenWindow w)
     {
         var current=await worker.RunAsync(()=>{
@@ -319,7 +503,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             var p=profiles.Get(bound.Key);
             return (Title:Native.Title(bound.Key.Handle),Profile:p,Key:bound.Key);
         }).ConfigureAwait(false);
-        var values=await OnUiAsync(()=>Editor.Edit("Name this window",current.Title,new[]{("Window name",current.Profile.Alias),("Group (optional)",current.Profile.Group)})).ConfigureAwait(false);
+        var values=await OnUiAsync(()=>Editor.Edit("Name this window",current.Title,new[]{("Window name",current.Profile.Alias),("Group (optional)",current.Profile.Group)},context.API.IsApplicationDarkTheme())).ConfigureAwait(false);
         if(values is null)return false;
         await worker.RunAsync(()=>{
             profiles.Set(current.Key,profiles.Get(current.Key) with{Alias=values[0].Trim(),Group=values[1].Trim()});
@@ -335,7 +519,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             return (Windows:windows,Monitor:WindowRegistry.CurrentMonitor());
         }).ConfigureAwait(false);
         if(initial.Windows.Length==0){Notify("No lost visible windows on the current desktop.");return false;}
-        if(await OnUiAsync(()=>MessageBox.Show($"Recover {initial.Windows.Length} lost window(s) to {profiles.MonitorName(initial.Monitor)}?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Question)).ConfigureAwait(false)!=MessageBoxResult.Yes)return false;
+        if(!await OnUiAsync(()=>DialogTheme.Message("Recover lost windows",$"Recover {initial.Windows.Length} lost window(s) to {profiles.MonitorName(initial.Monitor)}?",context.API.IsApplicationDarkTheme(),true)).ConfigureAwait(false))return false;
         var approved=initial.Windows.Select(w=>w.Key).ToHashSet();
         var result=await worker.RunAsync(()=>{
             var windows=Snapshot(true).Windows.Where(w=>approved.Contains(w.Key) && w.Lost && !w.Minimized && w.CurrentDesktop==true).ToArray();
@@ -350,7 +534,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             return (Success:success,Errors:errors);
         }).ConfigureAwait(false);
         Notify($"Recovered {result.Success} of {approved.Count} originally selected windows.");
-        if(result.Errors.Count>0)await OnUiAsync(()=>{MessageBox.Show(string.Join("\n",result.Errors),"Windows not recovered",MessageBoxButton.OK,MessageBoxImage.Warning);}).ConfigureAwait(false);
+        if(result.Errors.Count>0)await OnUiAsync(()=>{DialogTheme.Message("Windows not recovered",string.Join("\n",result.Errors),context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
         return result.Success>0;
     }
 
@@ -362,7 +546,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             return $"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
-        await OnUiAsync(()=>{MessageBox.Show(text,"Window Focus diagnostics",MessageBoxButton.OK,MessageBoxImage.Information);}).ConfigureAwait(false);
+        await OnUiAsync(()=>{DialogTheme.Message("Window Focus diagnostics",text,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
         return false;
     }
 
@@ -387,12 +571,21 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }
         named.Click+=async (_,_)=>await SaveOptions();current.Click+=async (_,_)=>await SaveOptions();
         panel.Children.Add(named);panel.Children.Add(current);
+        var dialogEditor=new CheckBox{Content="Use separate rename dialog instead of inline Flow search",IsChecked=profiles.UseDialogEditor,Margin=new Thickness(0,12,0,4)};
+        panel.Children.Add(dialogEditor);
+        dialogEditor.Click+=async (_,_)=>{
+            bool useDialog=dialogEditor.IsChecked==true;
+            dialogEditor.IsEnabled=false;
+            try{await PerformAsync(()=>profiles.SetDialogEditor(useDialog),false);}
+            finally{dialogEditor.IsChecked=profiles.UseDialogEditor;dialogEditor.IsEnabled=true;}
+        };
+        panel.Children.Add(new TextBlock{Text="Default: type the name directly in Flow Launcher, then select Save. Reopen wf rename to resume an unsaved draft.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         var advanced=new CheckBox{Content="Advanced cross-desktop actions (experimental)",IsChecked=profiles.AdvancedDesktopActions,Margin=new Thickness(0,12,0,4)};
         panel.Children.Add(advanced);
         panel.Children.Add(new TextBlock{Text="Off by default. Search never initializes the private Windows desktop API. Enable only if you accept the risk of shell instability when explicitly switching or moving across desktops.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         advanced.Click+=async (_,_)=>{
             bool enable=advanced.IsChecked==true;
-            if(enable && MessageBox.Show("Advanced desktop actions use an undocumented Windows shell interface. They may be incompatible with your Windows build. Enable anyway?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)
+            if(enable && !DialogTheme.Message("Advanced desktop actions","Advanced desktop actions use an undocumented Windows shell interface. They may be incompatible with your Windows build. Enable anyway?",context.API.IsApplicationDarkTheme(),true))
             {advanced.IsChecked=false;return;}
             advanced.IsEnabled=false;
             try{await PerformAsync(()=>{profiles.SetAdvancedDesktopActions(enable);desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;if(!desktops.AdvancedEnabled)desktops.Dispose();},false);}
@@ -409,7 +602,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 var b=new Button{Content=profiles.MonitorName(m),HorizontalContentAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,2,0,2)};
                 b.Click+=async (_,_)=>{
                     var old=profiles.MonitorName(m);
-                    if(Editor.Edit("Monitor name",m.Device,new[]{("Name (empty to reset)",old.Contains(" · ")?old.Split(" · ",2)[1]:"")}) is {} v)
+                    if(Editor.Edit("Monitor name",m.Device,new[]{("Name (empty to reset)",old.Contains(" · ")?old.Split(" · ",2)[1]:"")},context.API.IsApplicationDarkTheme()) is {} v)
                     {
                         b.IsEnabled=false;
                         try { await PerformAsync(()=>profiles.RenameMonitor(m,v[0]),false); }
@@ -439,7 +632,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             if(path is not null)
             {
                 await worker.RunAsync(()=>profiles.Import(path)).ConfigureAwait(false);
-                await OnUiAsync(()=>{named.IsChecked=profiles.PreferNamed;current.IsChecked=profiles.CurrentOnly;PopulateMonitors();}).ConfigureAwait(false);
+                await OnUiAsync(()=>{named.IsChecked=profiles.PreferNamed;current.IsChecked=profiles.CurrentOnly;dialogEditor.IsChecked=profiles.UseDialogEditor;PopulateMonitors();}).ConfigureAwait(false);
             }
             return false;
         });
@@ -450,6 +643,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     {
         if(disposed)return;
         disposed=true;
+        if(dispatcher is not null && !dispatcher.HasShutdownStarted)
+        {
+            if(dispatcher.CheckAccess())DetachRenameInput();else _=dispatcher.InvokeAsync(DetachRenameInput);
+        }
         if(worker is not null)
         {
             worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});

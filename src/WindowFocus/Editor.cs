@@ -7,7 +7,7 @@ namespace WindowFocus;
 
 internal static class Editor
 {
-    public static string[]? Edit(string title,string detail,(string Label,string Value)[] fields)
+    public static string[]? Edit(string title,string detail,(string Label,string Value)[] fields,bool dark)
     {
         var dialog=new Window{Title=title,Width=460,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterScreen,ResizeMode=ResizeMode.NoResize,ShowInTaskbar=false,Topmost=true};
         var panel=new StackPanel{Margin=new Thickness(24)};
@@ -26,6 +26,7 @@ internal static class Editor
         save.Click+=(_,_)=>dialog.DialogResult=true;
         buttons.Children.Add(cancel);buttons.Children.Add(save);panel.Children.Add(buttons);
         dialog.Content=panel;
+        DialogTheme.Apply(dialog,dark);
         dialog.ContentRendered+=(_,_)=>{
             if(boxes.Count==0)return;
             Keyboard.Focus(boxes[0]);

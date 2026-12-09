@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -94,6 +95,7 @@ public static class Program
             try
             {
                 var api=DispatchProxy.Create<IPublicAPI,HostApi>();
+                var hostApi=(HostApi)(object)api;
                 plugin.InitAsync(new PluginInitContext(new PluginMetadata(),api)).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
                 List<Result> RunQuery(string query)
                 {
@@ -122,67 +124,90 @@ public static class Program
                 Assert(rename.SubTitle.Contains("Enter to rename") && rename.AsyncAction is not null,"Direct rename results invoke the naming workflow");
                 Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Search and context menus leave foreign windows unmodified");
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Real plugin search does not load the private desktop library");
-                var renameAction=rename.AsyncAction!(new ActionContext()).AsTask();
-                var frame=new DispatcherFrame();
-                var watch=Stopwatch.StartNew();
-                var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
-                bool edited=false;
-                timer.Tick+=(_,_)=>{
-                    if(watch.Elapsed>TimeSpan.FromSeconds(15))
-                    {
-                        foreach(var w in app.Windows.OfType<Window>().ToArray())w.Close();
-                        frame.Continue=false;
-                        return;
-                    }
-                    var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Name this window");
-                    if(dialog is not null && !edited)
-                    {
-                        var fields=Descendants(dialog).OfType<TextBox>().ToArray();
-                        if(fields.Length>=2)
+                var queryBox=new TextBox{Name="QueryTextBox"};
+                var hostWindow=new Window{Title="Package host",Width=440,Height=140,Content=queryBox};
+                app.MainWindow=hostWindow;
+                hostWindow.Show();
+                hostApi.QueryBox=queryBox;
+                bool Execute(Result result,Action? onTick=null)
+                {
+                    var action=result.ExecuteAsync(new ActionContext()).AsTask();
+                    var frame=new DispatcherFrame();
+                    var watch=Stopwatch.StartNew();
+                    var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(30)};
+                    timer.Tick+=(_,_)=>{
+                        if(watch.Elapsed>TimeSpan.FromSeconds(15))
                         {
-                            fields[0].Text="Package Test Alias";
-                            fields[1].Text="Package Test Group";
-                            edited=true;
-                            dialog.DialogResult=true;
+                            foreach(var w in app.Windows.OfType<Window>().Where(w=>w!=hostWindow).ToArray())w.Close();
+                            frame.Continue=false;
+                            return;
                         }
+                        onTick?.Invoke();
+                        if(action.IsCompleted)frame.Continue=false;
+                    };
+                    if(!action.IsCompleted)
+                    {
+                        timer.Start();
+                        Dispatcher.PushFrame(frame);
+                        timer.Stop();
                     }
-                    if(renameAction.IsCompleted)frame.Continue=false;
-                };
-                timer.Start();
-                Dispatcher.PushFrame(frame);
-                timer.Stop();
-                Assert(edited && renameAction.IsCompleted,"Direct rename opens and accepts the actual WPF editor");
-                Assert(!renameAction.GetAwaiter().GetResult(),"Rename keeps the launcher open");
-                Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Saved alias is searchable immediately");
-                Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Only explicit naming writes a durable marker");
-                Assert(File.Exists(Path.Combine(testDir,"settings.json")),"Actual naming persists isolated settings");
+                    if(!action.IsCompleted)throw new TimeoutException("Plugin action did not complete");
+                    return action.GetAwaiter().GetResult();
+                }
+                Assert(!Execute(rename) && queryBox.Text.StartsWith("wf edit name"),"Default rename opens an inline query");
+                Assert(!app.Windows.OfType<Window>().Any(w=>w.Title=="Name this window"),"Inline rename opens no additional editor");
+                queryBox.Text="wf edit name Initial draft";
+                var oldSave=RunQuery("edit name Initial draft").Single(r=>r.Title=="Save name: Initial draft");
+                Assert(!File.Exists(Path.Combine(testDir,"settings.json")),"Typing a draft never persists a name");
+                queryBox.Text="wf edit name Package Test Alias";
+                queryBox.Text="";
+                var resume=RunQuery("rename").First();
+                Assert(resume.Title.StartsWith("Resume rename:"),"Pending draft is the first rename result");
+                Assert(!Execute(oldSave),"Outdated Save result cannot commit a newer draft");
+                Assert(!File.Exists(Path.Combine(testDir,"settings.json")),"Stale confirmation writes nothing");
+                Assert(!Execute(resume) && queryBox.Text=="wf edit name Package Test Alias","Resume restores the last text even before its query ran");
+                var editGroup=RunQuery("edit name Package Test Alias").Single(r=>r.Title=="Edit group (optional)");
+                Assert(!Execute(editGroup) && queryBox.Text.StartsWith("wf edit group"),"Group can be edited in Flow without a dialog");
+                queryBox.Text="wf edit group Package Test Group";
+                var save=RunQuery("edit group Package Test Group").Single(r=>r.Title=="Save name: Package Test Alias");
+                Assert(Execute(save),"Explicit save confirms the name and closes the launcher");
+                Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Saved inline alias is searchable immediately");
+                Assert(RunQuery("group:Package").Any(r=>r.Title=="Package Test Alias"),"Saved inline group is searchable");
+                Assert(File.Exists(Path.Combine(testDir,"settings.json")),"Inline confirmation persists settings");
+                Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Explicit naming binds the window identity");
                 var repeated=RunQuery("rename Package Test Alias").Single(r=>r.Title=="Rename: Package Test Alias");
-                var cancelAction=repeated.AsyncAction!(new ActionContext()).AsTask();
-                var secondFrame=new DispatcherFrame();
-                var secondWatch=Stopwatch.StartNew();
-                var secondTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
-                bool selected=false;
-                secondTimer.Tick+=(_,_)=>{
-                    if(secondWatch.Elapsed>TimeSpan.FromSeconds(15))
-                    {
-                        foreach(var w in app.Windows.OfType<Window>().ToArray())w.Close();
-                        secondFrame.Continue=false;
-                        return;
-                    }
-                    var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Name this window");
-                    var input=dialog is null?null:Descendants(dialog).OfType<TextBox>().FirstOrDefault();
-                    if(input is not null && input.Text=="Package Test Alias" && input.SelectionLength==input.Text.Length)
-                    {
-                        selected=true;
-                        dialog!.DialogResult=false;
-                    }
-                    if(cancelAction.IsCompleted)secondFrame.Continue=false;
-                };
-                secondTimer.Start();
-                Dispatcher.PushFrame(secondFrame);
-                secondTimer.Stop();
-                Assert(selected && cancelAction.IsCompleted,"Existing alias is prefilled and selected for quick replacement");
-                Assert(!cancelAction.GetAwaiter().GetResult() && RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Canceling rename leaves the saved name unchanged");
+                Assert(!Execute(repeated) && queryBox.Text=="wf edit name Package Test Alias","Existing alias is prefilled inline");
+                Assert(queryBox.SelectedText=="Package Test Alias","Existing inline alias is selected without removing the command prefix");
+                queryBox.Text="wf edit name Discard me";
+                var cancel=RunQuery("edit name Discard me").Single(r=>r.Title=="Cancel rename");
+                Assert(!Execute(cancel) && RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Cancel leaves saved alias unchanged");
+                Assert(!RunQuery("rename").Any(r=>r.Title.StartsWith("Resume rename:")),"Cancel clears pending session");
+                var profileStore=entry.GetField("profiles",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
+                var setDialog=profileStore.GetType().GetMethod("SetDialogEditor")!;
+                ((Task)workerRun.Invoke(worker,new object[]{(Action)(()=>setDialog.Invoke(profileStore,new object[]{true})),CancellationToken.None})!).WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                foreach(bool dark in new[]{false,true})
+                {
+                    hostApi.Dark=dark;
+                    bool inspected=false;
+                    var dialogResult=RunQuery("rename Package Test Alias").Single(r=>r.Title=="Rename: Package Test Alias");
+                    Assert(!Execute(dialogResult,()=>{
+                        var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Name this window");
+                        if(dialog is null || inspected)return;
+                        var fields=Descendants(dialog).OfType<TextBox>().ToArray();
+                        var buttons=Descendants(dialog).OfType<Button>().ToArray();
+                        if(fields.Length!=2 || buttons.Length!=2 || fields[0].ActualHeight<=0 || buttons.Any(x=>x.ActualHeight<=0))return;
+                        if(fields[0].SelectionLength!=fields[0].Text.Length)return;
+                        var bg=((SolidColorBrush)dialog.Background).Color;
+                        var fg=((SolidColorBrush)fields[0].Foreground).Color;
+                        var field=((SolidColorBrush)fields[0].Background).Color;
+                        Assert(SystemParameters.HighContrast || (dark?bg.R<80 && fg.R>180 && field.R<100:bg.R>220 && fg.R<80 && field.R>200),"Dialog background, input and foreground match "+(dark?"dark":"light")+" theme");
+                        Assert(fields[0].Text=="Package Test Alias","Dialog preloads existing alias");
+                        inspected=true;
+                        dialog.DialogResult=false;
+                    }) && inspected,"Optional themed dialog is visible, editable and cancelable");
+                }
+                Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Canceling themed dialogs preserves the name");
+                hostWindow.Close();
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");
             }
             finally{((IDisposable)plugin).Dispose();}
@@ -204,8 +229,12 @@ public static class Program
 
     public class HostApi : DispatchProxy
     {
+        public TextBox? QueryBox {get;set;}
+        public bool Dark {get;set;}
         protected override object? Invoke(MethodInfo? targetMethod,object?[]? args)
         {
+            if(targetMethod?.Name=="IsApplicationDarkTheme")return Dark;
+            if(targetMethod?.Name=="ChangeQuery" && QueryBox is not null && args is {Length:>0} && args[0] is string query)QueryBox.Text=query;
             if(targetMethod?.Name=="LogException")Console.Error.WriteLine(string.Join(" ",args??Array.Empty<object>()));
             var type=targetMethod?.ReturnType;
             return type is not null && type.IsValueType?Activator.CreateInstance(type):null;

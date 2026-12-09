@@ -13,7 +13,9 @@ internal static class Geometry
     public static bool IsLost(Area window, IEnumerable<Area> screens)
     {
         if (!window.Valid) return false;
-        return !screens.Any(s =>
+        var available = screens.Where(s => s.Valid).ToArray();
+        if(available.Length==0) return false;
+        return !available.Any(s =>
         {
             var overlap = window.Intersect(s);
             return overlap.Width >= Math.Min(64, window.Width) && overlap.Height >= Math.Min(32, window.Height);

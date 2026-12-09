@@ -15,11 +15,12 @@ internal sealed class UserSettings
 internal sealed class Profiles
 {
     private readonly object gate=new();
-    private readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowFocus","settings.json");
+    private readonly string path;
     private UserSettings state=new();
     public string? LoadError {get;private set;}
-    public Profiles()
+    public Profiles(string? settingsPath = null)
     {
+        path = Path.GetFullPath(settingsPath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WindowFocus","settings.json"));
         try
         {
             if(File.Exists(path)) state=Read(path);
@@ -32,10 +33,12 @@ internal sealed class Profiles
         var value=JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(source)) ?? throw new InvalidDataException("Settings are empty.");
         if(value.Profiles is null || value.MonitorNames is null || value.Profiles.Values.Any(p=>p is null || p.Alias is null || p.Group is null) || value.MonitorNames.Values.Any(n=>n is null))
             throw new InvalidDataException("Invalid settings structure.");
-        value.MonitorNames=new(value.MonitorNames,StringComparer.OrdinalIgnoreCase);
+        var normalized=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var entry in value.MonitorNames) normalized[entry.Key]=entry.Value;
+        value.MonitorNames=normalized;
         return value;
     }
-    private static string Key(Identity k) => $"{k.Handle.ToInt64():X}:{k.Pid}:{k.Thread}:{k.Started}:{k.Marker:X}";
+    private static string Key(Identity k) => k.RecordKey;
     public Profile Get(Identity k)
     {
         lock(gate) return k.Marker!=0 && state.Profiles.TryGetValue(Key(k),out var p)?p:new();
@@ -49,7 +52,7 @@ internal sealed class Profiles
     public bool CurrentOnly {get {lock(gate)return state.CurrentOnly;}}
     public void Set(Identity k,Profile p)
     {
-        if(k.Marker==0 || !WindowRegistry.Alive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
+        if(k.Marker==0 || !WindowIdentity.IsAlive(k)) throw new InvalidOperationException("A durable identity is unavailable for this window. It may be elevated or closed.");
         lock(gate)
         {
             var next=Clone();
@@ -74,6 +77,8 @@ internal sealed class Profiles
     {
         lock(gate)
         {
+            if(string.Equals(Path.GetFullPath(destination),Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Choose a separate export file; the active settings file contains live aliases.");
             var next=Clone();
             next.Profiles.Clear();
             Write(destination,next);
@@ -93,11 +98,7 @@ internal sealed class Profiles
     {
         foreach(var key in next.Profiles.Keys.ToArray())
         {
-            var fields=key.Split(':');
-            if(fields.Length!=5 || !long.TryParse(fields[0],System.Globalization.NumberStyles.HexNumber,null,out long handle) ||
-               !uint.TryParse(fields[1],out uint pid) || !uint.TryParse(fields[2],out uint thread) || !long.TryParse(fields[3],out long started) ||
-               !long.TryParse(fields[4],System.Globalization.NumberStyles.HexNumber,null,out long marker) || marker==0 ||
-               !WindowRegistry.Alive(new Identity(new nint(handle),pid,thread,started,marker))) next.Profiles.Remove(key);
+            if(!Identity.TryParse(key,out var identity) || identity is null || !WindowIdentity.IsAlive(identity)) next.Profiles.Remove(key);
         }
         if(LoadError is not null && File.Exists(path)) File.Copy(path,path+".invalid-"+DateTime.UtcNow.Ticks);
         Write(path,next);

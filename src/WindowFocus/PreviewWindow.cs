@@ -34,13 +34,13 @@ internal static class PreviewWindow
             int width=(int)(element.ActualWidth*dpi.DpiScaleX),height=(int)(element.ActualHeight*dpi.DpiScaleY);
             if(width<=0 || height<=0)return;
             double scale=Math.Min(width/(double)source.Width,height/(double)source.Height);
-            int w=(int)(source.Width*scale),h=(int)(source.Height*scale),x=(width-w)/2,y=(height-h)/2;
+            int w=Math.Max(1,(int)(source.Width*scale)),h=Math.Max(1,(int)(source.Height*scale)),x=(width-w)/2,y=(height-h)/2;
             var p=new ThumbnailProperties{Flags=1|4|8,Destination=new Native.Rect{Left=x,Top=y,Right=x+w,Bottom=y+h},Opacity=255,Visible=true};
             if(DwmUpdateThumbnailProperties(thumbnail,ref p)==0)fallback.Visibility=Visibility.Hidden;
         }
         dialog.Content=new Grid{Children={fallback}};
         dialog.Loaded+=(_,_)=>{
-            if(!WindowRegistry.Alive(window.Key))return;
+            if(!WindowIdentity.IsAlive(window.Key))return;
             if(DwmRegisterThumbnail(new WindowInteropHelper(dialog).Handle,window.Key.Handle,out thumbnail)==0)Update();
         };
         dialog.SizeChanged+=(_,_)=>Update();

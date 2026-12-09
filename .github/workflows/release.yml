@@ -53,7 +53,7 @@ jobs:
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/$zip").Path)
           try {
             foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath)) {
-              if (!$archive.GetEntry($file.Replace('\', '/'))) { throw "Invalid ZIP layout: $file" }
+              if (!($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq $file.Replace('\', '/') })) { throw "Invalid ZIP layout: $file" }
             }
           } finally { $archive.Dispose() }
           $hash = (Get-FileHash "artifacts/$zip" -Algorithm SHA256).Hash.ToLowerInvariant()

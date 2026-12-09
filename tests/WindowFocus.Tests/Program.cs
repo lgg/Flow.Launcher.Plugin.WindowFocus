@@ -40,6 +40,7 @@ Assert(Search.Score(item with{Alias="Lost"},"\"lost\"",true).HasValue,"Quoted re
 Assert(Search.Score(item,"\"sub router\"",true).HasValue,"Quoted alias phrase");
 Assert(!Search.Score(item,"m0",true).HasValue,"Zero monitor is not a valid filter");
 Assert(!Search.Score(item with{Group=""},"group:",true).HasValue,"Empty group filter excludes ungrouped windows");
+Assert(Search.Score(item with{Group="My Development"},"group:\"my development\"",true).HasValue,"Quoted multiword group");
 Assert(Search.HasLostFilter("chrome lost m2"),"Combined lost filter bypasses current-only restriction");
 Assert(!Search.HasLostFilter("\"lost\""),"Quoted lost is not a filter");
 var identity=new Identity(new nint(1234),22,33,4567,890);

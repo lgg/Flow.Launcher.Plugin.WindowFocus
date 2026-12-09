@@ -11,7 +11,12 @@ internal static class Search
         bool quoted = false, literal = false;
         foreach (char ch in query)
         {
-            if (ch == '"') { quoted = !quoted; literal = true; continue; }
+            if (ch == '"')
+            {
+                if (!quoted && value.Length == 0) literal = true;
+                quoted = !quoted;
+                continue;
+            }
             if (char.IsWhiteSpace(ch) && !quoted)
             {
                 if (value.Length > 0) yield return new(value.ToString(), literal);

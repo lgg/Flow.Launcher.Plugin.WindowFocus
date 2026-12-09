@@ -47,7 +47,7 @@ internal static class NativeIdentityTests
             assert(WindowIdentity.TryGet(first)==one && profiles.Get(one!).Alias=="Work","Alias survives a real title change");
             profiles=new Profiles(path);
             assert(profiles.LoadError is null && profiles.Get(one!).Favorite && profiles.Get(two!).Group=="Home","Live aliases and groups survive settings reload");
-            var monitor=new Monitor(1,"test-display",1,new Area(0,0,800,600),new Area(0,0,800,560),true);
+            var monitor=new WindowFocus.Monitor(1,"test-display",1,new Area(0,0,800,600),new Area(0,0,800,560),true);
             profiles.RenameMonitor(monitor,"Main");
             profiles.Options(false,true);
             profiles.Export(exported);

@@ -9,6 +9,10 @@ namespace WindowFocus;
 
 public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDisposable
 {
+    private readonly string? settingsPath;
+    public Main() { }
+    internal Main(string settingsPath) => this.settingsPath=settingsPath;
+
     private const string Icon="Images/icon.png";
     private readonly DesktopService desktops=new();
     private Profiles profiles=null!;
@@ -36,7 +40,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         try
         {
             await worker.RunAsync(()=>{
-                profiles=new Profiles();
+                profiles=new Profiles(settingsPath);
                 registry=new WindowRegistry(desktops);
                 actions=new WindowActions(desktops);
                 desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;
@@ -174,7 +178,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             {
                 var previous=recent.Previous(windows);
                 return previous is null?new(){Information("No previous window","Activate at least two application windows first")}:
-                    new(){WindowResult(previous,ds,1000)};
+                    new(){WindowResult(previous,ds.FirstOrDefault(d=>d.Id==previous.DesktopId),1000)};
             }
             if(!rename && (q.StartsWith("new ",StringComparison.OrdinalIgnoreCase) || q.Equals("new",StringComparison.OrdinalIgnoreCase)))
             {
@@ -202,7 +206,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
                 var item=new SearchItem(profile.Alias,w.Title,w.App,profile.Group,profiles.MonitorName(w.Monitor),d?.Name??"",
                     w.Monitor?.Number??0,d?.Number??0,profile.Alias.Length>0,profile.Favorite,w.Lost,w.Minimized,w.CurrentDesktop==true,recent.IsRecent(w.Key));
                 int? score=Search.Score(item,terms,profiles.PreferNamed);
-                if(score.HasValue) list.Add(WindowResult(w,ds,score.Value,rename));
+                if(score.HasValue) list.Add(WindowResult(w,d,score.Value,rename));
             }
             if(!rename && q.Length==0)
             {
@@ -223,13 +227,12 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     }
     private static Result Information(string title,string subtitle)=>new(){Title=title,SubTitle=subtitle,IcoPath=Icon,Score=1000,Action=_=>false};
 
-    private Result WindowResult(OpenWindow w,IReadOnlyList<DesktopInfo> ds,int score,bool rename=false)
+    private Result WindowResult(OpenWindow w,DesktopInfo? d,int score,bool rename=false)
     {
         var p=profiles.Get(w.Key);
-        var d=ds.FirstOrDefault(x=>x.Id==w.DesktopId);
         string location=d is null?(w.CurrentDesktop==true?"Current desktop":"Desktop ?"):$"D{d.Number} · {d.Name}";
         string status=string.Join(" · ",new[]{w.Key.Started<=0?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
-        string subtitle=string.Join(" · ",new[]{p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null,rename?"Enter to rename":"Right-click / Ctrl+O: rename"}.OfType<string>());
+        string subtitle=string.Join(" · ",new[]{rename?"Enter to rename":"Right-click / Ctrl+O: rename",p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null,w.CurrentDesktop==false && !profiles.AdvancedDesktopActions && !rename?"Switch desktop manually":null}.OfType<string>());
         string display=p.Alias.Length>0?p.Alias:w.Title;
         return new(){Title=rename?"Rename: "+display:display,SubTitle=subtitle,IcoPath=Icon,
             Score=score,RecordKey=(rename?"rename:":"")+w.Key.RecordKey,TitleToolTip=w.Title,SubTitleToolTip=subtitle,ContextData=w,
@@ -278,9 +281,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             list.Add(Command($"Move to D{target.Number} · {target.Name}","Move without switching your active desktop",()=>actions.MoveDesktop(w,target.Id)));
         }
         list.Add(WorkflowCommand("Close window","Ask the application to close normally",async ()=>{
-            var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(w))).ConfigureAwait(false);
+            var bound=await worker.RunAsync(()=>WindowActions.Bind(w)).ConfigureAwait(false);
+            var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(bound))).ConfigureAwait(false);
             if(await OnUiAsync(()=>MessageBox.Show($"Close {title}?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Question)).ConfigureAwait(false)==MessageBoxResult.Yes)
-                await worker.RunAsync(()=>actions.Close(w)).ConfigureAwait(false);
+                await worker.RunAsync(()=>actions.Close(bound)).ConfigureAwait(false);
             return false;
         }));
         return list;

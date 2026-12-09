@@ -129,9 +129,10 @@ internal sealed class DesktopService : IDisposable
         var target=VirtualDesktop.FromHwnd(Require(key)) ?? throw new InvalidOperationException("The window's desktop is unavailable.");
         Require(key);
         target.Switch();
+        using var lookup=CreateLookup();
         for(int i=0;i<20;i++)
         {
-            if(Identify(Require(key)).Current==true) return;
+            if(lookup.Identify(Require(key)).Current==true) return;
             Thread.Sleep(25);
         }
         throw new InvalidOperationException("Windows did not switch to the target desktop.");
@@ -150,7 +151,8 @@ internal sealed class DesktopService : IDisposable
         EnsureBinding();
         var target=VirtualDesktop.Current;
         VirtualDesktop.MoveToDesktop(Require(key),target);
-        for(int i=0;i<20;i++){if(Identify(Require(key)).Current==true)return;Thread.Sleep(25);}
+        using var lookup=CreateLookup();
+        for(int i=0;i<20;i++){if(lookup.Identify(Require(key)).Current==true)return;Thread.Sleep(25);}
         throw new InvalidOperationException("Windows did not move the window to the current desktop.");
     }
     public void Move(Identity key,Guid id)
@@ -167,7 +169,8 @@ internal sealed class DesktopService : IDisposable
         var target=VirtualDesktop.GetDesktops().FirstOrDefault(d=>d.Id==id) ?? throw new InvalidOperationException("The desktop no longer exists.");
         if(VirtualDesktop.IsPinnedWindow(Require(key))) throw new InvalidOperationException("This window is pinned to every desktop.");
         VirtualDesktop.MoveToDesktop(Require(key),target);
-        for(int i=0;i<20;i++){if(Identify(Require(key)).Id==id)return;Thread.Sleep(25);}
+        using var lookup=CreateLookup();
+        for(int i=0;i<20;i++){if(lookup.Identify(Require(key)).Id==id)return;Thread.Sleep(25);}
         throw new InvalidOperationException("Windows did not move the window to the selected desktop.");
     }
 }

@@ -3,12 +3,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Reflection;
 using System.Runtime.Loader;
 using Flow.Launcher.Plugin;
 
-internal static class Program
+public static class Program
 {
     [STAThread]
     private static void Main(string[] args)
@@ -76,7 +77,9 @@ internal static class Program
 
     private static void RunSearchSmoke(Type entry,AssemblyLoadContext context)
     {
-        var app=new Application();
+        var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        var testDir=Path.Combine(Path.GetTempPath(),"WindowFocus-package-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(testDir);
         var psi=new ProcessStartInfo("dotnet"){UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true};
         psi.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
         psi.ArgumentList.Add("--fixture");
@@ -86,27 +89,63 @@ internal static class Program
             var line=fixture.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
             if(!long.TryParse(line,out var handle)||handle==0)throw new InvalidOperationException("Fixture window failed to initialize");
             var hwnd=new nint(handle);
-            var plugin=(IAsyncPlugin)Activator.CreateInstance(entry)!;
+            Assert(entry.GetConstructor(Type.EmptyTypes) is not null,"Flow host can instantiate the public plugin entry point");
+            var plugin=(IAsyncPlugin)Activator.CreateInstance(entry,BindingFlags.Instance|BindingFlags.NonPublic,null,new object[]{Path.Combine(testDir,"settings.json")},null)!;
             try
             {
                 var api=DispatchProxy.Create<IPublicAPI,HostApi>();
                 plugin.InitAsync(new PluginInitContext(new PluginMetadata(),api)).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
-                List<Result> Query(string query)
+                List<Result> RunQuery(string query)
                 {
                     var q=new Query{ActionKeyword="wf",SearchTerms=query.Split(' ',StringSplitOptions.RemoveEmptyEntries)};
                     typeof(Query).GetProperty(nameof(Query.Search))!.SetValue(q,query);
                     return plugin.QueryAsync(q,CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
                 }
-                var all=Query("");
+                var all=RunQuery("");
                 Assert(all.Any(r=>r.Title=="Name or rename a window"),"Bare wf exposes a direct naming command");
-                var normal=Query(FixtureTitle).Single(r=>r.Title==FixtureTitle);
+                var normal=RunQuery(FixtureTitle).Single(r=>r.Title==FixtureTitle);
                 Assert(normal.SubTitle.Contains("Right-click / Ctrl+O: rename"),"Normal search explains the rename shortcut");
                 var menu=((IContextMenu)plugin).LoadContextMenus(normal);
                 Assert(menu.First().Title=="Name / rename window","Rename is the first context action even on an unmarked window");
-                var rename=Query("rename "+FixtureTitle).Single(r=>r.Title=="Rename: "+FixtureTitle);
+                var rename=RunQuery("rename "+FixtureTitle).Single(r=>r.Title=="Rename: "+FixtureTitle);
                 Assert(rename.SubTitle.Contains("Enter to rename") && rename.AsyncAction is not null,"Direct rename results invoke the naming workflow");
                 Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Search and context menus leave foreign windows unmodified");
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Real plugin search does not load the private desktop library");
+                var renameAction=rename.AsyncAction(new ActionContext()).AsTask();
+                var frame=new DispatcherFrame();
+                var watch=Stopwatch.StartNew();
+                var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+                bool edited=false;
+                timer.Tick+=(_,_)=>{
+                    if(watch.Elapsed>TimeSpan.FromSeconds(15))
+                    {
+                        foreach(var w in app.Windows.OfType<Window>().ToArray())w.Close();
+                        frame.Continue=false;
+                        return;
+                    }
+                    var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Name this window");
+                    if(dialog is not null && !edited)
+                    {
+                        var fields=Descendants(dialog).OfType<TextBox>().ToArray();
+                        if(fields.Length>=2)
+                        {
+                            fields[0].Text="Package Test Alias";
+                            fields[1].Text="Package Test Group";
+                            edited=true;
+                            dialog.DialogResult=true;
+                        }
+                    }
+                    if(renameAction.IsCompleted)frame.Continue=false;
+                };
+                timer.Start();
+                Dispatcher.PushFrame(frame);
+                timer.Stop();
+                Assert(edited && renameAction.IsCompleted,"Direct rename opens and accepts the actual WPF editor");
+                Assert(!renameAction.GetAwaiter().GetResult(),"Rename keeps the launcher open");
+                Assert(RunQuery("Package Test Alias").Any(r=>r.Title=="Package Test Alias"),"Saved alias is searchable immediately");
+                Assert(GetProp(hwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Only explicit naming writes a durable marker");
+                Assert(File.Exists(Path.Combine(testDir,"settings.json")),"Actual naming persists isolated settings");
+                Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");
             }
             finally{((IDisposable)plugin).Dispose();}
         }
@@ -114,7 +153,15 @@ internal static class Program
         {
             if(!fixture.HasExited){fixture.Kill(true);fixture.WaitForExit(5000);}
             app.Shutdown();
+            if(Directory.Exists(testDir))Directory.Delete(testDir,true);
         }
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        yield return root;
+        foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            foreach(var item in Descendants(child))yield return item;
     }
 
     public class HostApi : DispatchProxy

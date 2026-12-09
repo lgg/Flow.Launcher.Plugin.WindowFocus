@@ -9,7 +9,7 @@ internal sealed class WindowActions
     public WindowActions(DesktopService desktops) => this.desktops=desktops;
     public static OpenWindow Bind(OpenWindow w)
     {
-        if(w.Key.Marker!=0){if(!WindowIdentity.IsAlive(w.Key))throw new InvalidOperationException("The selected window has closed. Search again.");return w;}
+        if(w.Key.Marker!=0){if(!WindowIdentity.MatchesHandle(w.Key))throw new InvalidOperationException("The selected window has closed. Search again.");return w;}
         if(!WindowIdentity.IsAlive(w.Key) || !string.Equals(Native.Title(w.Key.Handle),w.Title,StringComparison.Ordinal))
             throw new InvalidOperationException("The selected window changed. Search again.");
         var key=WindowIdentity.Bind(w.Key) ?? throw new InvalidOperationException("This window cannot be safely identified. It may be elevated or closed.");

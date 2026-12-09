@@ -57,7 +57,7 @@ internal sealed class Profiles
         var normalized=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(var entry in value.MonitorNames) normalized[entry.Key]=entry.Value;
         value.MonitorNames=normalized;
-        if(value.Workspace is { } ws)value.Profiles=ws.Profiles.Where(p=>p.Binding is not null&&p.Details!=new Profile()).ToDictionary(p=>p.Binding!,p=>p.Details);
+        if(value.Workspace is { } ws)value.Profiles=ws.Profiles.Where(p=>p.Binding is not null&&p.Details!=new Profile()&&Identity.TryParse(p.Binding,out var key)&&key is not null&&WindowIdentity.IsAlive(key)).ToDictionary(p=>p.Binding!,p=>p.Details);
         return value;
     }
     private static string Key(Identity k) => k.RecordKey;

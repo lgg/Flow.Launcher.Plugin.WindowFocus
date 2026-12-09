@@ -155,7 +155,7 @@ internal sealed partial class WorkspaceWindow
         if(draft is null)return;
         if(!DialogTheme.Message("Discard draft","Discard unsaved layout changes?",dark,true))return;
         Guid id=draft.Preset.Id;await worker.RunAsync(()=>service.Discard(id),Token);
-        draft=null;undoEdits.Clear();redoEdits.Clear();await Refresh();
+        draft=null;undoEdits.Clear();redoEdits.Clear();changed();await Refresh();
     }
     private async Task Apply()
     {
@@ -163,7 +163,7 @@ internal sealed partial class WorkspaceWindow
         if(selected is not { } preset)return;
         var preview=await worker.RunAsync(()=>service.Preview(preset.Id,preset.Revision),Token);
         string message=$"{preview.Placements.Count} planned placement(s), {preview.Skipped.Count} skipped. Only verified windows on the current desktop are eligible.\n"+
-            string.Join("\n",preview.Skipped.Select(s=>ProfileLabel(s.ProfileId)+": "+s.Reason));
+            string.Join("\n",preview.Placements.Select(p=>ProfileLabel(p.ProfileId)+": "+(p.Minimize?"Minimize":$"{p.Target.Width}×{p.Target.Height} @ {p.Target.Left},{p.Target.Top}")).Concat(preview.Skipped.Select(s=>ProfileLabel(s.ProfileId)+": "+s.Reason)));
         if(!DialogTheme.Message("Apply "+preset.Name,message,dark,true))return;
         var report=await worker.RunAsync(()=>service.Apply(preset.Id,preset.Revision,Token),Token);
         changed();await Refresh();
@@ -217,7 +217,7 @@ internal sealed partial class WorkspaceWindow
     {
         var preset=Current??throw new InvalidOperationException("Create a preset before assigning windows.");
         var layout=preset.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
-        if(layout is null){status.Text="Select Add monitor layout in properties before assigning.";return;}
+        if(layout is null){monitorId=display.Id;zoneId=null;RenderProperties();status.Text="Select Add monitor layout in properties before assigning.";return;}
         var zone=layout.Zones.FirstOrDefault(z=>z.Stack.Count==0)??layout.Zones.FirstOrDefault();
         if(zone is null)throw new InvalidOperationException("Create a zone on the monitor first.");
         await Assign(row,zone.Id);

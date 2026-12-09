@@ -79,7 +79,8 @@ internal static class NativeIdentityTests
             assert(WindowIdentity.IsAlive(two!), "Other same-title window remains valid");
             profiles.Options(true,true);
             var reloaded=new Profiles(path);
-            assert(reloaded.Get(one!).Alias=="" && reloaded.Get(two!).Alias=="Personal","Closed aliases pruned without removing live aliases");
+            assert(reloaded.Get(one!).Alias=="" && reloaded.Get(two!).Alias=="Personal","Closed aliases absent from live search without removing live aliases");
+            assert(reloaded.ReadWorkspace().Profiles.Any(p=>p.Details.Alias=="Work"&&p.Binding==one!.RecordKey),"Closed durable profile remains available for rebinding");
             var broken=Path.Combine(folder,"broken.json");
             File.WriteAllText(broken,"{invalid json");
             var recovered=new Profiles(broken);

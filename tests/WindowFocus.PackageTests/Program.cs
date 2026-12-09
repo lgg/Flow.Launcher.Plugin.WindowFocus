@@ -19,7 +19,7 @@ public static class Program
         if(args.Length==1 && args[0]=="--fixture")
         {
             var app=new Application();
-            var window=new Window{Title=FixtureTitle,Width=320,Height=180,ShowInTaskbar=true};
+            var window=new Window{Title=FixtureTitle,Width=320,Height=180,Left=80,Top=80,WindowStartupLocation=WindowStartupLocation.Manual,ShowInTaskbar=true};
             window.Show();
             var second=new Window{Title=SecondFixtureTitle,Width=320,Height=180,ShowInTaskbar=true,WindowStartupLocation=WindowStartupLocation.CenterScreen};
             second.Show();
@@ -311,7 +311,7 @@ public static class Program
                 Assert(HasDraft()&&Descendants(Workspace()).OfType<TextBlock>().Any(x=>x.Text.Contains("Package fixture layout")),"Persisted draft is restored in the editor");
                 var savePreset=Descendants(Workspace()).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));
                 savePreset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                PumpUntil(()=>!HasDraft(),"Save finishes and clears persisted draft");
+                PumpUntil(()=>!HasDraft()&&Descendants(Workspace()).OfType<Button>().Any(b=>Equals(b.Content,"Save preset")&&b.IsEnabled),"Save finishes and clears persisted draft");
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Save persists layout without moving a real window");
                 var quick=RunQuery("layout \"Package fixture layout\"").Single(r=>r.Title.StartsWith("Apply: Package fixture layout",StringComparison.Ordinal));
                 Assert(quick.ContextData is not null&&quick.AsyncAction is not null&& !string.IsNullOrEmpty(quick.RecordKey),"Quick Apply exposes a durable preset result");

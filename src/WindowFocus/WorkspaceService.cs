@@ -198,6 +198,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     {
         var data=Read();
         var preset=RequirePreset(data.State,id,revision);
+        if(data.State.Draft?.Preset.Id==id)throw new InvalidOperationException("Save or discard this preset's draft before applying.");
         var plan=WorkspacePlanner.Plan(data.State,preset,data.Displays,Live(data));
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
         var created=DateTimeOffset.UtcNow;
@@ -221,7 +222,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             {report=new(report.Results.Append(new(focus,"Failed",ex.Message)).ToArray(),false);}
         }
         profiles.EditWorkspace(state=>{
-            if(!began){ClearActive(state);state.Undo=null;}
+            if(!began)ClearActive(state);
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
             state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
             state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Select(z=>(Zone:z,Active:z.Stack.Where(applied.Contains).OrderBy(profileId=>profileId==z.Active).LastOrDefault())).Where(x=>x.Active!=Guid.Empty).ToDictionary(x=>x.Zone.Id,x=>x.Active);
@@ -232,6 +233,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     public IReadOnlyList<string> Undo(CancellationToken token)
     {
         var data=Read();
+        if(token.IsCancellationRequested)return new[]{"Undo canceled."};
         if(data.State.Undo is not { } undo)return new[]{"No undo snapshot is available."};
         if(DateTimeOffset.UtcNow-undo.Created>TimeSpan.FromHours(24)||undo.Created>DateTimeOffset.UtcNow)
             throw new InvalidOperationException("Undo has expired.");

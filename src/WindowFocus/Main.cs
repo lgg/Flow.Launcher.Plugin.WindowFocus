@@ -150,7 +150,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             long started=Environment.TickCount64;
             var displays=WindowRegistry.Monitors();
-            var windows=registry.Scan(displays,CancellationToken.None);
+            var windows=registry.Scan(displays,token);
             inventory=windows;
             var ds=desktops.List();
             snapshot=windows;

@@ -152,7 +152,7 @@ internal sealed partial class WorkspaceWindow : Window
             if(presetId is { } id&&data.State.Presets.FirstOrDefault(p=>p.Id==id) is { } preset)await Select(preset);
             Navigate(section);
             if(window is not null)
-                windows.SelectedItem=windows.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is InventoryRow row&&row.Live?.Key.SameWindow(window)==true);
+                windows.SelectedItem=windows.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is InventoryRow row&&row.Live is { } live&&live.Key.SameWindow(window)&&(window.Marker==0||live.Key.Marker==window.Marker));
         });
     }
     public Task CaptureFromFlow()=>Safe(Capture);
@@ -175,7 +175,7 @@ internal sealed partial class WorkspaceWindow : Window
         Label(panel,name);
         var combo=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,Margin=new Thickness(2,2,2,6)};
         AutomationProperties.SetName(combo,name);
-        combo.SelectionChanged+=async (_,_)=>{if(combo.SelectedItem is T next)await Safe(()=>action(next));};
+        combo.SelectionChanged+=async (_,_)=>{if(combo.SelectedItem is T next)await Safe(async ()=>{try{await action(next);}catch{Render();throw;}});};
         panel.Children.Add(combo);
     }
     private async Task Safe(Func<Task> action)
@@ -200,7 +200,7 @@ internal sealed partial class WorkspaceWindow : Window
     private void SynchronizeSelection()
     {
         draft=data.State.Draft;
-        selected=data.State.Presets.FirstOrDefault(p=>p.Id==(draft?.Preset.Id??selected?.Id))??data.State.Presets.FirstOrDefault();
+        selected=draft is not null?data.State.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id):data.State.Presets.FirstOrDefault(p=>p.Id==selected?.Id)??data.State.Presets.FirstOrDefault();
     }
     private void Render()
     {

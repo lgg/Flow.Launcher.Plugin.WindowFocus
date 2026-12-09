@@ -116,9 +116,10 @@ internal static class WorkspaceExecution
             try{originals.Add((placement,native.Capture(placement)));}
             catch(Exception ex) when(IsExpected(ex)){results.Add(new(placement.ProfileId,"Failed",ex.Message));}
         }
+        bool canceled=false;
         foreach(var (placement,before) in originals)
         {
-            if(token.IsCancellationRequested)return new(results,true);
+            if(token.IsCancellationRequested){canceled=true;break;}
             // Write-ahead snapshot: recovery remains possible if the process exits during native placement.
             undo.Add(before);
             persistUndo(undo);
@@ -146,7 +147,7 @@ internal static class WorkspaceExecution
             }
         }
         if(changed.Count!=undo.Count)persistUndo(changed);
-        return new(results,false);
+        return new(results,canceled);
     }
     public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist,CancellationToken token=default)
     {

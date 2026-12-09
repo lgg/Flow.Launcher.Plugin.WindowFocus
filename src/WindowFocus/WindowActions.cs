@@ -10,6 +10,7 @@ internal sealed class WindowActions
     public WindowActions(DesktopService desktops,Profiles? profiles=null){this.desktops=desktops;this.profiles=profiles;}
     public OpenWindow BindAllowed(OpenWindow window)
     {
+        if(window.Restricted||Native.Restricted(window.Key.Pid))throw new InvalidOperationException("The selected window is restricted by Windows integrity policy.");
         if(profiles is not null&&profiles.IgnoreRules.Count>0)
         {
             var current=WindowIdentity.TryGet(window.Key.Handle);

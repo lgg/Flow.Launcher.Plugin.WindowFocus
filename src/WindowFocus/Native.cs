@@ -6,6 +6,45 @@ namespace WindowFocus;
 
 internal static class Native
 {
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern nint OpenProcess(uint access,[MarshalAs(UnmanagedType.Bool)] bool inherit,uint pid);
+    [DllImport("kernel32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(nint handle);
+    [DllImport("advapi32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(nint process,uint access,out nint token);
+    [DllImport("advapi32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetTokenInformation(nint token,int type,nint buffer,uint length,out uint needed);
+    [DllImport("advapi32.dll")] private static extern nint GetSidSubAuthorityCount(nint sid);
+    [DllImport("advapi32.dll")] private static extern nint GetSidSubAuthority(nint sid,uint index);
+    private static readonly Lazy<int?> OwnIntegrity=new(()=>Integrity((uint)Environment.ProcessId));
+    private static int? Integrity(uint pid)
+    {
+        nint process=OpenProcess(0x1000,false,pid);
+        if(process==0)return null;
+        try
+        {
+            if(!OpenProcessToken(process,8,out nint token))return null;
+            try
+            {
+                GetTokenInformation(token,25,0,0,out uint size);
+                if(size< (uint)IntPtr.Size||size>65536)return null;
+                nint buffer=Marshal.AllocHGlobal((int)size);
+                try
+                {
+                    if(!GetTokenInformation(token,25,buffer,size,out _))return null;
+                    nint sid=Marshal.ReadIntPtr(buffer);
+                    if(sid==0)return null;
+                    nint countPtr=GetSidSubAuthorityCount(sid);
+                    if(countPtr==0)return null;
+                    byte count=Marshal.ReadByte(countPtr);
+                    if(count==0)return null;
+                    nint rid=GetSidSubAuthority(sid,(uint)(count-1));
+                    return rid==0?null:Marshal.ReadInt32(rid);
+                }
+                finally{Marshal.FreeHGlobal(buffer);}
+            }
+            finally{CloseHandle(token);}
+        }
+        finally{CloseHandle(process);}
+    }
+    internal static bool Restricted(uint pid)=>OwnIntegrity.Value is not { } own||Integrity(pid) is not { } other||other>own;
+
     internal const string Marker = "lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2";
     internal const uint NoActivate = 0x0010, NoZOrder = 0x0004, NoOwnerZOrder = 0x0200, AsyncPosition = 0x4000;
     internal delegate bool EnumWindow(nint hwnd, nint state);

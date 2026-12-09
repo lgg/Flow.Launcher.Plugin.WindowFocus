@@ -9,7 +9,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
 
     private nint Require(Identity key)
     {
-        if(key.Marker<=0||!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window is no longer available.");
+        if(key.Marker<=0||!WindowIdentity.IsAlive(key)||Native.Restricted(key.Pid))throw new InvalidOperationException("The selected window is no longer available.");
         if(desktops.Identify(key.Handle).Current!=true)throw new InvalidOperationException("The window is not on the verified current desktop.");
         if(!Native.IsWindowVisible(key.Handle))throw new InvalidOperationException("The window is no longer visible.");
         string cls=Native.Class(key.Handle);
@@ -128,8 +128,6 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         if(!before.Bounds.Intersect(monitor.Work).Valid)
             throw new InvalidOperationException("Original placement is outside the current monitor; manual restore required.");
         Position(key,before.MonitorId,before.Bounds,false,true);
-        if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
-        if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
         if(before.PreviousBinding is { } previous)
         {
             var other=Parse(previous);
@@ -138,6 +136,8 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         }
         else if(before.ZOrder==0)Raise(key);
         else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original z-order cannot be verified.");
+        if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
+        if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
     }
     public void Below(Identity key,Identity active)
     {

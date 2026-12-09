@@ -470,7 +470,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         if(selectedResult.ContextData is not WindowContext selection)return new();
         var w=selection.Window;
         if(!WindowIdentity.MatchesHandle(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
-        if(w.Key.Started<=0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
+        if(w.Restricted||w.Key.Started<=0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
         {
@@ -663,7 +663,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private async Task<bool> RecoverAllAsync()
     {
         var initial=await worker.RunAsync(()=>{
-            var windows=Snapshot(true).Windows.Where(w=>w.Lost && !w.Minimized && w.CurrentDesktop==true && w.Key.Started>0).ToArray();
+            var windows=Snapshot(true).Windows.Where(w=>w.Lost && !w.Minimized && w.CurrentDesktop==true && !w.Restricted && w.Key.Started>0).ToArray();
             return (Windows:windows,Monitor:WindowRegistry.CurrentMonitor());
         }).ConfigureAwait(false);
         if(initial.Windows.Length==0){Notify("No lost visible windows on the current desktop.");return false;}
@@ -691,7 +691,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var text=await worker.RunAsync(()=>{
             var (windows,ds)=Snapshot(true);
             var displays=Volatile.Read(ref monitors);
-            return $"Windows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2 · late: {lateWatcher.HookCount}\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
+            string exclusions=string.Join(", ",registry.LastExclusions.OrderBy(x=>x.Key).Select(x=>$"{x.Key}: {x.Value}"));
+            return $"Excluded: {exclusions}\nRestricted: {windows.Count(w=>w.Restricted)}\nWindows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2 · late: {lateWatcher.HookCount}\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
         await OnUiAsync(()=>{DialogTheme.Message("Window Focus diagnostics",text,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);

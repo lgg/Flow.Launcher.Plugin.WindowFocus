@@ -9,7 +9,7 @@ internal sealed record WorkspaceInventory(WorkspaceState State,IReadOnlyList<Ope
     public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:State.Profiles.FirstOrDefault(p=>p.Binding==w.Key.RecordKey);
     public bool New(OpenWindow w)=>w.Key.Started>0&&!State.Acknowledged.Contains(w.Key.Observation.RecordKey);
     public bool Assigned(Guid id)=>State.Presets.Any(p=>p.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)));
-    public IReadOnlyList<BindingResolution> Matches()=>WorkspaceMatching.Resolve(State.Profiles,Windows.Where(w=>!Ignored(w))
+    public IReadOnlyList<BindingResolution> Matches()=>WorkspaceMatching.Resolve(State.Profiles,Windows.Where(w=>!Ignored(w)&&!w.Restricted)
         .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
 }
 internal sealed record PresetBundle(int Schema,WorkspacePreset Preset,List<DurableProfile> Profiles,List<DisplayReference> Displays);
@@ -88,7 +88,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             foreach(var w in data.Windows.Where(w=>w.CurrentDesktop==true&&w.Monitor?.LayoutId==display.Id&&!data.Ignored(w)))
             {
                 var profile=data.Profile(w);
-                if(profile is null||w.Key.Started<=0||!w.Bounds.Intersect(display.Work).Valid)continue;
+                if(profile is null||w.Restricted||w.Key.Started<=0||!w.Bounds.Intersect(display.Work).Valid)continue;
                 var rect=NormalRect.Capture(w.Bounds,display.Work);
                 int index=zones.FindIndex(z=>z.Rect==rect);
                 if(index<0)zones.Add(new(Guid.NewGuid(),rect,new(){profile.Id},profile.Id));
@@ -174,7 +174,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var data=Read();
         var live=data.Windows.FirstOrDefault(w=>w.Key.SameWindow(candidate.Key)&&
             (candidate.Key.Marker==0?w.Title==candidate.Title:w.Key.Marker==candidate.Key.Marker));
-        if(live is null||data.Ignored(live)||live.Key.Started<=0)
+        if(live is null||data.Ignored(live)||live.Restricted||live.Key.Started<=0)
             throw new InvalidOperationException("The selected window is unavailable, ignored or changed. Refresh.");
         return live;
     }
@@ -248,7 +248,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         if(zone is null&&zones.Length==1)zone=zones[0];
         if(zone is null)throw new InvalidOperationException("Select a window in a stack or choose a stack in Workspace.");
         var available=zone.Stack.Where(profileId=>state.Profiles.FirstOrDefault(p=>p.Id==profileId) is {Binding:not null} profile &&
-            data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!data.Ignored(w))).ToArray();
+            data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!w.Restricted&&!data.Ignored(w))).ToArray();
         if(available.Length<2)throw new InvalidOperationException("Fewer than two stack members are available.");
         var active=state.SessionStacks.GetValueOrDefault(zone.Id,zone.Active??available[0]);
         int index=Array.IndexOf(available,active);
@@ -295,8 +295,9 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             }
             foreach(var display in bundle.Displays.Where(d=>!state.Displays.Any(s=>s.Id==d.Id)))state.Displays.Add(display);
             var layouts=bundle.Preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z with{Id=Guid.NewGuid(),Stack=z.Stack.Select(id=>mapping[id]).ToList(),Active=z.Active is { } a?mapping[a]:null}).ToList()}).ToList();
-            imported=bundle.Preset with{Id=Guid.NewGuid(),Revision=0,Layouts=layouts,Focus=bundle.Preset.Focus is { } focus?mapping[focus]:null};
-            state.Draft=new(imported,0);
+            var next=bundle.Preset with{Id=Guid.NewGuid(),Revision=0,Layouts=layouts,Focus=bundle.Preset.Focus is { } focus?mapping[focus]:null};
+            imported=next;
+            state.Draft=new(next,0);
         });
         return imported??throw new InvalidOperationException("Import failed.");
     }

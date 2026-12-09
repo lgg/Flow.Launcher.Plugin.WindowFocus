@@ -255,7 +255,7 @@ internal sealed partial class WorkspaceWindow
     private async Task BindSelected()
     {
         var profile=Row().Profile??throw new InvalidOperationException("Select the durable profile. Unavailable profiles are shown in Inbox.");
-        var candidates=data.Windows.Where(w=>!data.Ignored(w)&&w.Key.Started>0&&data.Profile(w) is null).ToArray();
+        var candidates=data.Windows.Where(w=>!data.Ignored(w)&&w.Key.Started>0&&!w.Restricted&&data.Profile(w) is null).ToArray();
         var labels=candidates.Select(w=>w.Title+" · "+w.App+" · M"+(w.Monitor?.Number.ToString()??"?")+" · "+w.Key.Handle.ToInt64().ToString("X")).ToArray();
         var index=Pick("Bind "+ProfileLabel(profile),"Select the exact live window. Titles alone are never used for automatic binding.",labels);
         if(index<0||!DialogTheme.Message("Confirm binding","Bind "+ProfileLabel(profile)+" to "+labels[index]+"?",dark,true))return;

@@ -132,7 +132,7 @@ internal sealed partial class WorkspaceWindow : Window
     public async Task Reopen(string section,Guid? presetId=null,Identity? window=null,WorkspaceInventory? fresh=null)
     {
         await Safe(async ()=>{
-            if(fresh is null)await Refresh(false);else data=fresh;
+            if(fresh is null)await Refresh(false);else {data=fresh;SynchronizeSelection();}
             if(presetId is { } id&&data.State.Presets.FirstOrDefault(p=>p.Id==id) is { } preset)await Select(preset);
             Navigate(section);
             if(window is not null)
@@ -178,9 +178,13 @@ internal sealed partial class WorkspaceWindow : Window
     {
         data=await worker.RunAsync(service.Read,Token);
         if(closed)return;
-        if(draft is null)selected=data.State.Presets.FirstOrDefault(p=>p.Id==selected?.Id)??data.State.Presets.FirstOrDefault();
-        else if(data.State.Draft is { } latest&&latest.Preset.Id==draft.Preset.Id)draft=latest;
+        SynchronizeSelection();
         if(render)Render();
+    }
+    private void SynchronizeSelection()
+    {
+        draft=data.State.Draft;
+        selected=data.State.Presets.FirstOrDefault(p=>p.Id==(draft?.Preset.Id??selected?.Id))??data.State.Presets.FirstOrDefault();
     }
     private void Render()
     {
@@ -223,11 +227,11 @@ internal sealed partial class WorkspaceWindow : Window
             bool ignored=data.Ignored(w),named=profile is {Details.Alias.Length:>0},assigned=profile is not null&&data.Assigned(profile.Id);
             var states=new List<string>{named?"Named":"Unnamed",assigned?"Assigned":"Unassigned"};
             if(late.Contains(w.Key.RecordKey))states.Add("Late window suggestion");
-            if(data.New(w))states.Add("New");if(w.Key.Started<=0)states.Add("Restricted");if(ignored)states.Add("Ignored");
+            if(data.New(w))states.Add("New");if((w.Restricted||w.Key.Started<=0))states.Add("Restricted");if(ignored)states.Add("Ignored");
             if(w.CurrentDesktop!=true)states.Add("Other / unknown desktop");
             bool show=inventoryFilter switch{"Ignored"=>ignored,"Inbox"=>!ignored&&(data.New(w)||!named||late.Contains(w.Key.RecordKey)),"Named"=>!ignored&&named,
                 "Unnamed"=>!ignored&&!named,"New"=>!ignored&&data.New(w),"Assigned"=>!ignored&&assigned,"Unassigned"=>!ignored&&!assigned,
-                "Restricted"=>!ignored&&w.Key.Started<=0,"Unavailable" or "Needs matching"=>false,_=>!ignored};
+                "Restricted"=>!ignored&&(w.Restricted||w.Key.Started<=0),"Unavailable" or "Needs matching"=>false,_=>!ignored};
             if(!show)continue;
             rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
         }
@@ -252,7 +256,7 @@ internal sealed partial class WorkspaceWindow : Window
     private static string ProfileLabel(DurableProfile p)=>p.Details.Alias.Length>0?p.Details.Alias:"Unnamed profile";
     private string ProfileLabel(Guid id)=>data.State.Profiles.FirstOrDefault(p=>p.Id==id) is { } p?ProfileLabel(p):"Missing profile";
     private bool Available(Guid id)=>data.State.Profiles.FirstOrDefault(p=>p.Id==id) is {Binding:not null} profile &&
-        data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!data.Ignored(w));
+        data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!w.Restricted&&!data.Ignored(w));
     private IReadOnlyList<DisplayReference> MapDisplays()
     {
         var ids=Current?.Layouts.Select(m=>m.MonitorId).ToHashSet()??new HashSet<string>();

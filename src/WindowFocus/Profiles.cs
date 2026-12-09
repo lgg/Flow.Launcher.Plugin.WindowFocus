@@ -6,6 +6,7 @@ namespace WindowFocus;
 internal sealed record Profile(string Alias="",string Group="",bool Favorite=false);
 internal sealed class UserSettings
 {
+    public UserSettings() { }
     public Dictionary<string,Profile> Profiles {get;set;}=new();
     public Dictionary<string,string> MonitorNames {get;set;}=new(StringComparer.OrdinalIgnoreCase);
     public bool PreferNamed {get;set;}=true;
@@ -29,7 +30,7 @@ internal sealed class Profiles
     private static UserSettings Read(string source)
     {
         var value=JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(source)) ?? throw new InvalidDataException("Settings are empty.");
-        if(value.Profiles is null || value.MonitorNames is null || value.Profiles.Values.Any(p=>p is null || p.Alias is null || p.Group is null))
+        if(value.Profiles is null || value.MonitorNames is null || value.Profiles.Values.Any(p=>p is null || p.Alias is null || p.Group is null) || value.MonitorNames.Values.Any(n=>n is null))
             throw new InvalidDataException("Invalid settings structure.");
         return value;
     }
@@ -89,6 +90,14 @@ internal sealed class Profiles
     private UserSettings Clone()=>new(){Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly};
     private void Commit(UserSettings next)
     {
+        foreach(var key in next.Profiles.Keys.ToArray())
+        {
+            var fields=key.Split(':');
+            if(fields.Length!=5 || !long.TryParse(fields[0],System.Globalization.NumberStyles.HexNumber,null,out long handle) ||
+               !uint.TryParse(fields[1],out uint pid) || !uint.TryParse(fields[2],out uint thread) || !long.TryParse(fields[3],out long started) ||
+               !long.TryParse(fields[4],System.Globalization.NumberStyles.HexNumber,null,out long marker) || marker==0 ||
+               !WindowRegistry.Alive(new Identity(new nint(handle),pid,thread,started,marker))) next.Profiles.Remove(key);
+        }
         if(LoadError is not null && File.Exists(path)) File.Copy(path,path+".invalid-"+DateTime.UtcNow.Ticks);
         Write(path,next);
         state=next;

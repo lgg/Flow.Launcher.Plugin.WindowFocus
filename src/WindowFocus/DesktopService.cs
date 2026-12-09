@@ -61,13 +61,15 @@ internal sealed class DesktopService
     {
         if(Identify(h).Current==true) return;
         VirtualDesktop.MoveToDesktop(h,VirtualDesktop.Current);
-        if(Identify(h).Current!=true) throw new InvalidOperationException("Windows did not move the window to the current desktop.");
+        for(int i=0;i<20;i++){if(Identify(h).Current==true)return;Thread.Sleep(25);}
+        throw new InvalidOperationException("Windows did not move the window to the current desktop.");
     }
     public void Move(nint h,Guid id)
     {
         var target=VirtualDesktop.GetDesktops().FirstOrDefault(d=>d.Id==id) ?? throw new InvalidOperationException("The desktop no longer exists.");
         if(VirtualDesktop.IsPinnedWindow(h)) throw new InvalidOperationException("This window is pinned to every desktop.");
         VirtualDesktop.MoveToDesktop(h,target);
-        if(Identify(h).Id!=id) throw new InvalidOperationException("Windows did not move the window to the selected desktop.");
+        for(int i=0;i<20;i++){if(Identify(h).Id==id)return;Thread.Sleep(25);}
+        throw new InvalidOperationException("Windows did not move the window to the selected desktop.");
     }
 }

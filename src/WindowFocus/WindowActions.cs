@@ -27,20 +27,23 @@ internal sealed class WindowActions
         Native.SetForegroundWindow(h);
         for(int i=0;i<12;i++)
         {
+            if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The window closed during activation.");
             if(Native.GetForegroundWindow()==h) return;
             Thread.Sleep(15);
         }
+        Check(w);
         Native.FlashWindow(h,true);
         throw new InvalidOperationException("Windows refused foreground activation. The taskbar button was highlighted.");
     }
     public void Show(OpenWindow w,int command)
     {
         var h=Check(w);
+        bool wasMinimized=Native.IsIconic(h);
         Native.ShowWindowAsync(h,command);
         for(int i=0;i<20;i++)
         {
             if(!WindowRegistry.Alive(w.Key)) throw new InvalidOperationException("The window closed.");
-            bool success=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h),_=>false };
+            bool success=command switch { 6=>Native.IsIconic(h),3=>Native.IsZoomed(h),9=>!Native.IsIconic(h)&&(wasMinimized||!Native.IsZoomed(h)),_=>false };
             if(success) return;
             Thread.Sleep(15);
         }
@@ -49,8 +52,9 @@ internal sealed class WindowActions
     public void Position(OpenWindow w,Monitor target,bool center)
     {
         var h=Check(w);
-        if(!WindowRegistry.Monitors().Any(m=>m.Handle==target.Handle && m.Device==target.Device))
-            throw new InvalidOperationException("The selected monitor is disconnected.");
+        var liveMonitors=WindowRegistry.Monitors();
+        target=liveMonitors.FirstOrDefault(m=>m.Handle==target.Handle && m.Device==target.Device)
+            ?? throw new InvalidOperationException("The selected monitor is disconnected.");
         Native.InPhysicalPixels(()=>{
             bool minimized=Native.IsIconic(h),maximized=Native.IsZoomed(h);
             if(minimized||maximized) Show(w,9);
@@ -63,10 +67,23 @@ internal sealed class WindowActions
             Check(w);
             var bounds=Native.Bounds(h);
             if(!bounds.Valid) throw new InvalidOperationException("Window bounds are unavailable.");
-            var area=center?Geometry.Center(bounds,target.Work):Geometry.Transfer(bounds,w.Monitor?.Work??default,target.Work);
-            Native.Require(Native.SetWindowPos(h,0,area.Left,area.Top,area.Width,area.Height,Native.NoActivate|Native.NoZOrder|Native.NoOwnerZOrder),"Unable to position window.");
+            var source=liveMonitors.FirstOrDefault(m=>m.Handle==Native.MonitorFromWindow(h,2));
+            var area=center?Geometry.Center(bounds,target.Work):Geometry.Transfer(bounds,source?.Work??default,target.Work);
+            MoveTo(area);
             var actual=Native.Bounds(h);
-            if(Geometry.IsLost(actual,new[]{target.Bounds})) throw new InvalidOperationException("The application refused to move to the selected monitor.");
+            if(center && actual.Valid)
+            {
+                var corrected=Geometry.Center(actual,target.Work);
+                if(Math.Abs(actual.Left-corrected.Left)>8 || Math.Abs(actual.Top-corrected.Top)>8) MoveTo(corrected);
+                actual=Native.Bounds(h);
+            }
+            if(!actual.Valid || Geometry.IsLost(actual,new[]{target.Bounds}) || Native.MonitorFromWindow(h,2)!=target.Handle)
+                throw new InvalidOperationException("The application refused to move to the selected monitor.");
+            void MoveTo(Area a)
+            {
+                Check(w);
+                Native.Require(Native.SetWindowPos(h,0,a.Left,a.Top,a.Width,a.Height,Native.NoActivate|Native.NoZOrder|Native.NoOwnerZOrder),"Unable to position window.");
+            }
             if(!center && maximized) Show(w,3);
         });
     }
@@ -92,7 +109,32 @@ internal sealed class WindowActions
     {
         Check(w);
         if(!CanLaunch(w)) throw new InvalidOperationException("This application has no supported new-window command.");
-        string arg=w.App.ToLowerInvariant() switch { "chrome" or "msedge" or "brave" or "vivaldi" or "code"=>"--new-window","firefox"=>"-new-window about:blank","explorer"=>"/n",_=>"" };
-        using var process=Process.Start(new ProcessStartInfo(w.Path!,arg){UseShellExecute=true});
+        Launch(w.App,w.Path!);
+    }
+    public static readonly string[] SupportedApps={"chrome","msedge","firefox","explorer","brave","vivaldi","notepad","code"};
+    public static string? InstalledPath(string app)
+    {
+        if(!SupportedApps.Contains(app,StringComparer.OrdinalIgnoreCase))return null;
+        string exe=app+".exe";
+        if(app is "explorer" or "notepad")
+        {
+            string system=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),exe);
+            if(File.Exists(system))return system;
+        }
+        foreach(var hive in new[]{Microsoft.Win32.Registry.CurrentUser,Microsoft.Win32.Registry.LocalMachine})
+        {
+            using var key=hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\"+exe);
+            string? path=(key?.GetValue(null) as string)?.Trim('"');
+            if(path is not null && Path.IsPathFullyQualified(path) && File.Exists(path) && Path.GetFileName(path).Equals(exe,StringComparison.OrdinalIgnoreCase))
+                return path;
+        }
+        return null;
+    }
+    public static void Launch(string app,string path)
+    {
+        if(!SupportedApps.Contains(app,StringComparer.OrdinalIgnoreCase) || !File.Exists(path) || !Path.GetFileName(path).Equals(app+".exe",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected application executable is unavailable.");
+        string arg=app.ToLowerInvariant() switch {"chrome" or "msedge" or "brave" or "vivaldi" or "code"=>"--new-window","firefox"=>"-new-window about:blank","explorer"=>"/n",_=>""};
+        using var process=Process.Start(new ProcessStartInfo(path,arg){UseShellExecute=true});
     }
 }

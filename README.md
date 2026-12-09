@@ -51,7 +51,7 @@ Requires Windows 10 version 2004 or newer (or Windows 11), x64, and a Flow Launc
 | `wf current` | Current virtual desktop |
 | `wf last` | Previous active application window |
 | `wf recover all` | Recover lost, non-minimized windows on the current desktop after confirmation |
-| `wf new chrome` | New window of a supported running browser |
+| `wf new chrome` | New window of a supported installed or running browser |
 | `wf diagnostics` | Local monitor and window diagnostics |
 
 Press Enter to focus a result. Right-click a result to name it, set a group, move or recover it, or use another window action.
@@ -72,7 +72,7 @@ Portable settings export excludes live window identities and aliases; monitor na
 
 ## Limitations
 
-Windows controls foreground activation and desktop switching. If the requested operation is blocked, Window Focus reports the failure instead of silently claiming success. Some elevated, protected, special-purpose and cloaked windows cannot be controlled; virtual desktop support depends on the Windows build and the desktop library. Live previews can be blank for minimized or protected applications. New-window support is limited to known applications already running; individual applications may handle new-window requests differently.
+Windows controls foreground activation and desktop switching. If the requested operation is blocked, Window Focus reports the failure instead of silently claiming success. Some elevated, protected, special-purpose and cloaked windows cannot be controlled; virtual desktop support depends on the Windows build and the desktop library. Live previews can be blank for minimized or protected applications. New-window support is limited to known applications found among running windows or Windows App Paths; individual applications may handle new-window requests differently.
 
 ## Build from source
 

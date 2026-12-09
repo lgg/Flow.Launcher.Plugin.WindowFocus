@@ -42,6 +42,11 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
             {
                 snapshot=registry.Scan();
                 desktopList=desktops.List();
+                if(desktopList.Count==0)
+                {
+                    var current=snapshot.FirstOrDefault(w=>w.CurrentDesktop==true && w.DesktopId!=Guid.Empty);
+                    if(current is not null)desktopList=new[]{new DesktopInfo(current.DesktopId,1,"Desktop 1")};
+                }
                 scannedAt=Environment.TickCount64;
             }
             return (snapshot,desktopList);
@@ -94,8 +99,13 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
                 string app=q.Length>3?q[4..].Trim():"";
                 var candidates=windows.Where(WindowActions.CanLaunch).Where(w=>w.App.Contains(app,StringComparison.OrdinalIgnoreCase)||profiles.Get(w.Key).Alias.Contains(app,StringComparison.OrdinalIgnoreCase))
                     .GroupBy(w=>w.Path,StringComparer.OrdinalIgnoreCase).Select(g=>g.First()).ToList();
-                return candidates.Count==0?new(){Information("No supported application","Try chrome, msedge, firefox, explorer, brave, vivaldi, notepad or code")}:
-                    candidates.Select(w=>Command($"New {w.App} window",w.Path??w.App,()=>actions.NewWindow(w))).ToList();
+                var launches=candidates.Select(w=>Command($"New {w.App} window",w.Path??w.App,()=>actions.NewWindow(w))).ToList();
+                foreach(string name in WindowActions.SupportedApps.Where(a=>a.Contains(app,StringComparison.OrdinalIgnoreCase) && !candidates.Any(w=>w.App.Equals(a,StringComparison.OrdinalIgnoreCase))))
+                {
+                    if(WindowActions.InstalledPath(name) is { } path)
+                        launches.Add(Command($"New {name} window",path,()=>WindowActions.Launch(name,path)));
+                }
+                return launches.Count==0?new(){Information("No supported application","Try chrome, msedge, firefox, explorer, brave, vivaldi, notepad or code")}:launches;
             }
             var list=new List<Result>();
             foreach(var w in windows)
@@ -176,7 +186,7 @@ public sealed class Main : IPlugin, IContextMenu, ISettingProvider, IDisposable
     }
     private void RecoverAll()
     {
-        var windows=Snapshot(true).Windows.Where(w=>w.Lost && !w.Minimized && w.CurrentDesktop!=false).ToList();
+        var windows=Snapshot(true).Windows.Where(w=>w.Lost && !w.Minimized && w.CurrentDesktop==true && w.Key.Marker!=0).ToList();
         var monitor=WindowRegistry.CurrentMonitor();
         if(windows.Count==0){context.API.ShowMsg("Window Focus","No lost visible windows on the current desktop.");return;}
         if(MessageBox.Show($"Recover {windows.Count} lost window(s) to {profiles.MonitorName(monitor)}?","Window Focus",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;

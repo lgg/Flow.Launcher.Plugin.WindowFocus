@@ -11,6 +11,7 @@ internal sealed record OpenWindow(Identity Key,string Title,string App,string? P
 internal sealed class WindowRegistry
 {
     private readonly DesktopService desktops;
+    private static readonly object identityGate=new();
     public WindowRegistry(DesktopService desktops) => this.desktops=desktops;
     public static IReadOnlyList<Monitor> Monitors()
     {
@@ -38,6 +39,8 @@ internal sealed class WindowRegistry
         long started;
         try { started=proc.StartTime.ToUniversalTime().Ticks; }
         catch(Win32Exception) { started=0; }
+        lock(identityGate)
+        {
         long token=Native.GetProp(h,Native.Marker).ToInt64();
         if(token==0 && mark && started!=0)
         {
@@ -46,6 +49,7 @@ internal sealed class WindowRegistry
             if(Native.SetProp(h,Native.Marker,new nint(candidate))) token=Native.GetProp(h,Native.Marker).ToInt64();
         }
         return new(h,pid,thread,started,token);
+        }
     }
     public static Identity? TryIdentity(nint h)
     {

@@ -30,12 +30,8 @@ internal static class PreviewWindow
         {
             if(thumbnail==0 || DwmQueryThumbnailSourceSize(thumbnail,out var source)!=0 || source.Width<=0 || source.Height<=0)return;
             var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(dialog);
-            int width=(int)(fallback.ActualWidth*dpi.DpiScaleX),height=(int)(fallback.ActualHeight*dpi.DpiScaleY);
-            // The thumbnail is in client pixels, not WPF device-independent units.
-            if(dialog.Content is FrameworkElement element)
-            {
-                width=(int)(element.ActualWidth*dpi.DpiScaleX);height=(int)(element.ActualHeight*dpi.DpiScaleY);
-            }
+            if(dialog.Content is not FrameworkElement element)return;
+            int width=(int)(element.ActualWidth*dpi.DpiScaleX),height=(int)(element.ActualHeight*dpi.DpiScaleY);
             if(width<=0 || height<=0)return;
             double scale=Math.Min(width/(double)source.Width,height/(double)source.Height);
             int w=(int)(source.Width*scale),h=(int)(source.Height*scale),x=(width-w)/2,y=(height-h)/2;

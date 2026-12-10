@@ -58,8 +58,8 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var current=state.Presets.FirstOrDefault(p=>p.Id==preset.Id);
         if(current is not null&&current.Revision!=baseRevision||current is null&&baseRevision!=0)
             throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
-        if(displays is not null)RememberDisplays(state,displays);
         state.Draft=new(preset,baseRevision);
+        if(displays is not null)state.RememberDisplays(displays);
     }
     public WorkspacePreset AssignNew(OpenWindow window,string alias,string group,WorkspacePreset preset,long baseRevision,Guid destination,IReadOnlyList<DisplayReference> displays)
     {
@@ -69,19 +69,12 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             if(state.Profiles.Any(p=>p.Binding==bound.Key.RecordKey))throw new InvalidOperationException("This window already has a profile. Refresh the inventory.");
             var id=Guid.NewGuid();
             var next=WorkspaceGeometry.Assign(preset,id,destination);
+            WorkspaceMatching.ResetBindingState(state,id,null,bound.Key.RecordKey);
             state.Profiles.Add(new(id,new Profile(alias.Trim(),group.Trim()),bound.Key.RecordKey,bound.Path??bound.App,bound.WindowClass));
             SetDraft(state,next,baseRevision,displays);
             result=next;
         });
         return result??throw new InvalidOperationException("Assignment was not saved.");
-    }
-    private static void RememberDisplays(WorkspaceState state,IReadOnlyList<DisplayReference> displays)
-    {
-        foreach(var display in displays)
-        {
-            state.Displays.RemoveAll(d=>d.Id==display.Id);
-            state.Displays.Add(display);
-        }
     }
     public WorkspacePreset Save(WorkspaceDraft draft)
     {
@@ -155,7 +148,8 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             int index=state.Profiles.FindIndex(p=>p.Id==id);
             var details=new Profile(alias.Trim(),group.Trim(),existing?.Details.Favorite??false);
             var profile=new DurableProfile(id,details,bound.Key.RecordKey,bound.Path??bound.App,bound.WindowClass);
-            if(index<0)state.Profiles.Add(profile);else state.Profiles[index]=profile;
+            if(index<0){WorkspaceMatching.ResetBindingState(state,id,null,bound.Key.RecordKey);state.Profiles.Add(profile);}
+            else state.Profiles[index]=profile;
         });
         return id;
     }
@@ -178,7 +172,9 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     public void DeleteProfile(Guid id)
     {
         profiles.EditWorkspace(state=>{
-            if(state.Profiles.RemoveAll(p=>p.Id==id)!=1)throw new InvalidOperationException("Profile no longer exists.");
+            var removed=state.Profiles.SingleOrDefault(p=>p.Id==id)??throw new InvalidOperationException("Profile no longer exists.");
+            WorkspaceMatching.ResetBindingState(state,id,removed.Binding,null);
+            state.Profiles.Remove(removed);
             var draftBase=state.Presets.FirstOrDefault(p=>p.Id==state.Draft?.Preset.Id)?.Revision;
             for(int i=0;i<state.Presets.Count;i++)
             {
@@ -192,7 +188,6 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
                 long revision=draftBase==draft.BaseRevision&&saved is not null?saved.Revision:draft.BaseRevision;
                 state.Draft=new(WorkspaceGeometry.Assign(draft.Preset,id,null),revision);
             }
-            foreach(var key in state.SessionStacks.Where(pair=>pair.Value==id).Select(pair=>pair.Key).ToArray())state.SessionStacks.Remove(key);
         });
     }
     public void Ignore(OpenWindow candidate,IgnoreKind kind,string? pattern=null)
@@ -322,7 +317,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var preset=RequirePreset(state,id,revision);
         var ids=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
         var bundle=new PresetBundle(1,preset,state.Profiles.Where(p=>ids.Contains(p.Id)).Select(p=>p with{Binding=null,Application=null,WindowClass=null}).ToList(),
-            state.Displays.Where(d=>preset.Layouts.Any(m=>m.MonitorId==d.Id)).ToList());
+            state.Displays.Where(d=>preset.Layouts.Any(m=>m.MonitorId==d.Id)||preset.OutsideMonitor==d.Id).ToList());
         string target=Path.GetFullPath(destination),tmp=target+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{File.WriteAllText(tmp,JsonSerializer.Serialize(bundle,new JsonSerializerOptions{WriteIndented=true}));File.Move(tmp,target,true);}
         finally{if(File.Exists(tmp))File.Delete(tmp);}
@@ -346,11 +341,11 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
                 mapping.Add(profile.Id,mapped);
                 if(local is null||mapped!=local.Id)state.Profiles.Add(profile with{Id=mapped});
             }
-            foreach(var display in bundle.Displays.Where(d=>!state.Displays.Any(s=>s.Id==d.Id)))state.Displays.Add(display);
             var layouts=bundle.Preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z with{Id=Guid.NewGuid(),Stack=z.Stack.Select(id=>mapping[id]).ToList(),Active=z.Active is { } a?mapping[a]:null}).ToList()}).ToList();
             var next=bundle.Preset with{Id=Guid.NewGuid(),Revision=0,Layouts=layouts,Focus=bundle.Preset.Focus is { } focus?mapping[focus]:null};
             imported=next;
             state.Draft=new(next,0);
+            state.RememberDisplays(state.Displays.Concat(bundle.Displays.Where(d=>!state.Displays.Any(s=>s.Id==d.Id))).ToArray(),keepUnreferenced:false);
         });
         return imported??throw new InvalidOperationException("Import failed.");
     }

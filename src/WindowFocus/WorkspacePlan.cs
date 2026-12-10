@@ -182,8 +182,19 @@ internal static class WorkspaceExecution
         foreach(var snapshot in snapshots.OrderBy(s=>s.ZOrder))
         {
             if(token.IsCancellationRequested){errors.Add("Undo canceled; remaining snapshot preserved.");break;}
-            try{native.Restore(snapshot);remaining.Remove(snapshot);persist(remaining);}
-            catch(Exception ex) when(IsExpected(ex)){errors.Add(ex.Message);}
+            try
+            {
+                if(native.Changed(snapshot))native.Restore(snapshot);
+            }
+            catch(Exception ex) when(IsExpected(ex)){errors.Add(ex.Message);continue;}
+            var next=remaining.Where(s=>s.Binding!=snapshot.Binding).ToList();
+            try{persist(next);}
+            catch(Exception ex) when(IsExpected(ex)||ex is IOException)
+            {
+                errors.Add("Undo stopped because recovery state could not be saved: "+ex.Message);
+                break;
+            }
+            remaining=next;
         }
         return errors;
     }

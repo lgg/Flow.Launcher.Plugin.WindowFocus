@@ -10,7 +10,7 @@ internal sealed class LateWatcher : IDisposable
     private readonly Action<string> notify;
     private readonly DispatcherTimer timer;
     private readonly Native.WinEvent callback;
-    private readonly HashSet<string> notified=new(StringComparer.Ordinal);
+    private readonly HashSet<LateSuggestion> notified=new();
     private (Guid Id,long Revision,Guid Session,LatePolicy Policy)? configuration;
     private nint showHook,foregroundHook;
     private bool running,dirty,disposed;
@@ -70,8 +70,8 @@ internal sealed class LateWatcher : IDisposable
                 var suggestions=workspace.LateSuggestions();
                 if(policy==LatePolicy.Confirm)
                 {
-                    notified.IntersectWith(suggestions.Select(s=>s.Key.RecordKey));
-                    int count=suggestions.Count(s=>notified.Add(s.Key.RecordKey));
+                    notified.IntersectWith(suggestions);
+                    int count=suggestions.Count(notified.Add);
                     return count==0?"":$"{count} window(s) await layout approval in Workspace Inbox.";
                 }
                 int applied=0,failed=0;

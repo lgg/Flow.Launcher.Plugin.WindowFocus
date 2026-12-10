@@ -18,9 +18,17 @@ internal static class WorkspaceMatchingTests
         bool conflict=false;
         try{WorkspaceMatching.Bind(ws,b.Id,windows[0]);}catch(System.IO.InvalidDataException){conflict=true;}
         assert(conflict,"Cannot bind one live window to two profiles");
+        ws.ActivePreset=Guid.NewGuid();
+        var session=ws.ActiveSession;
+        ws.LateHandled.AddRange(new[]{first.RecordKey,second.RecordKey});
+        var zone=Guid.NewGuid();ws.SessionStacks[zone]=a.Id;
         WorkspaceMatching.Unbind(ws,a.Id);
+        assert(!ws.LateHandled.Contains(first.RecordKey)&&ws.LateHandled.Contains(second.RecordKey)&&!ws.SessionStacks.ContainsKey(zone)&&ws.ActiveSession!=session,"Unbind clears only affected placement state and invalidates outstanding approvals");
         WorkspaceMatching.Bind(ws,b.Id,windows[0]);
         assert(ws.Profiles[1].Binding==first.RecordKey&&ws.Profiles[1].Id==b.Id,"Rebind retains durable ID");
+        ws.LateHandled.Add(first.RecordKey);session=ws.ActiveSession;
+        WorkspaceMatching.Bind(ws,b.Id,windows[0]);
+        assert(ws.ActiveSession==session&&ws.LateHandled.Contains(first.RecordKey),"Binding the unchanged identity does not reset processing");
         var rule=new IgnoreRule(Guid.NewGuid(),IgnoreKind.TitlePattern,"*GitHub? [Work]");
         assert(WorkspaceMatching.IsIgnored(new[]{rule},first,"chrome","class","Open github! [work]"),"Wildcard rule with literal punctuation");
         assert(!WorkspaceMatching.IsIgnored(new[]{rule with{Enabled=false}},first,"chrome","class","Open github! [work]"),"Disabled rule restored");

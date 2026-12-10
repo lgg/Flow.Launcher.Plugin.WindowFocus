@@ -95,7 +95,11 @@ internal sealed class Profiles
             var ws=next.Workspace??=new WorkspaceState();
             int index=ws.Profiles.FindIndex(x=>x.Binding==Key(k));
             if(index>=0)ws.Profiles[index]=ws.Profiles[index] with{Details=p,Application=application??ws.Profiles[index].Application,WindowClass=windowClass??ws.Profiles[index].WindowClass};
-            else if(p!=new Profile())ws.Profiles.Add(new(Guid.NewGuid(),p,Key(k),application,windowClass));
+            else if(p!=new Profile())
+            {
+                var id=Guid.NewGuid();WorkspaceMatching.ResetBindingState(ws,id,null,Key(k));
+                ws.Profiles.Add(new(id,p,Key(k),application,windowClass));
+            }
             Commit(next);
         }
     }

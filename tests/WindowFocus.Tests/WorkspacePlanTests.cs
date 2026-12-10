@@ -84,6 +84,19 @@ internal static class WorkspacePlanTests
         var focusResult=WorkspaceExecution.Apply(one,focusAdapter,s=>saved=s.ToList(),CancellationToken.None,
             _=>new PlacementResult(one.Placements[0].ProfileId,"Failed","Focus refused"));
         assert(!focusResult.Complete&&focusResult.Results.Count==2&&saved.Count==1,"Post-placement focus failure is included in report without losing undo");
+        var failedWrite=new Fake(bounds,third);
+        bool writeRejected=false;
+        try{WorkspaceExecution.Apply(plan,failedWrite,_=>throw new UnauthorizedAccessException("Fixture write failure"),CancellationToken.None);}
+        catch(UnauthorizedAccessException){writeRejected=true;}
+        assert(writeRejected&&plan.Placements.All(p=>!failedWrite.Changed(failedWrite.Capture(p))),"Failed write-ahead persistence prevents every native move");
+        var recovery=new Fake(bounds,third);
+        WorkspaceExecution.Apply(plan,recovery,s=>saved=s.ToList(),CancellationToken.None);
+        var pending=saved.ToArray();
+        int attempts=0;
+        var errors=WorkspaceExecution.Undo(pending,recovery,_=>{attempts++;throw new UnauthorizedAccessException("Fixture write failure");});
+        assert(errors.Count==1&&errors[0].Contains("recovery state")&&attempts==1&&recovery.Changed(pending[1]),"Undo stops immediately when persisting progress fails");
+        int restoredBefore=recovery.Restores;
+        assert(WorkspaceExecution.Undo(pending,recovery,s=>saved=s.ToList()).Count==0&&saved.Count==0&&recovery.Restores==restoredBefore+1,"Retry consumes already restored write-ahead snapshot without another native move");
         using var cancel=new CancellationTokenSource();
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
@@ -91,6 +104,7 @@ internal static class WorkspacePlanTests
     private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
+        public int Restores {get;private set;}
         public PlacementSnapshot Capture(LayoutPlacement p)=>new(p.Key.RecordKey,p.MonitorId,bounds,false,false,0);
         public void Move(LayoutPlacement p)
         {
@@ -100,6 +114,6 @@ internal static class WorkspacePlanTests
             cancelAfterMove?.Cancel();
         }
         public bool Changed(PlacementSnapshot s)=>changed.Contains(s.Binding);
-        public void Restore(PlacementSnapshot s)=>changed.Remove(s.Binding);
+        public void Restore(PlacementSnapshot s){Restores++;changed.Remove(s.Binding);}
     }
 }

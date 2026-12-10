@@ -531,9 +531,12 @@ public static class Program
                     previousBinding.StartsWith(GetWindow(secondHwnd,3).ToInt64().ToString("X")+":",StringComparison.Ordinal):
                     actualZ==(int)Property(minimizedOriginal,"ZOrder");
                 if(retained)
-                    Assert(undoErrors.Any(e=>e.StartsWith("Geometry and show state restored; original z-order not verified:",StringComparison.Ordinal)||e.Contains("Original window state changed during another restore: "+secondBinding,StringComparison.Ordinal)),"Unverifiable minimized z-order explicitly retains recovery entry");
+                {
+                    Assert(undoErrors.Length>0,"Incomplete real Undo reports failure rather than success");
+                    Assert(remainingUndo is not null&&Items(beforeUndo,"Windows").SequenceEqual(Items(remainingUndo,"Windows")),"Incomplete real Undo retains the entire original recovery batch");
+                }
                 else
-                    Assert(exactOrder,"Consumed minimized recovery entry has independently verified original order");
+                    Assert(exactOrder&&undoErrors.Length==0,"Consumed minimized recovery entry has independently verified original order");
                 var remainingKeys=remainingUndo is null?new HashSet<string>():Items(remainingUndo,"Windows").Select(x=>(string)Property(x,"Binding")).ToHashSet();
                 foreach(var snapshot in Items(beforeUndo,"Windows").Where(x=>!remainingKeys.Contains((string)Property(x,"Binding"))))
                 {

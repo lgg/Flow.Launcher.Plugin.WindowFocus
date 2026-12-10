@@ -135,6 +135,7 @@ internal interface IWorkspacePlacement
 {
     PlacementSnapshot Capture(LayoutPlacement placement);
     void Move(LayoutPlacement placement);
+    void VerifyPlacement(LayoutPlacement placement);
     bool Changed(PlacementSnapshot before);
     bool IsRestored(PlacementSnapshot before)=>!Changed(before);
     void Restore(PlacementSnapshot before);
@@ -193,8 +194,15 @@ internal static class WorkspaceExecution
         }
         canceled|=token.IsCancellationRequested;
         if(!canceled&&finish?.Invoke(results) is { } finalResult)results.Add(finalResult);
-        // Later stack moves may affect the z-order of earlier members. Compare all
-        // captured windows only after the complete layout has been placed.
+        // A later move or focus can invalidate a previously successful placement.
+        var moved=results.Where(r=>r.Status=="Applied").Select(r=>r.ProfileId).ToHashSet();
+        foreach(var (placement,_) in originals.Where(x=>moved.Contains(x.Placement.ProfileId)))
+        {
+            try{native.VerifyPlacement(placement);}
+            catch(Exception ex) when(IsExpected(ex))
+            {results.Add(new(placement.ProfileId,"Failed","Final placement verification failed: "+ex.Message));}
+        }
+        // Compare originals only after all native operations have finished.
         bool anyChanged=false;
         foreach(var (placement,before) in originals)
         {
@@ -241,21 +249,22 @@ internal static class WorkspaceExecution
             }
             catch(Exception ex) when(IsExpected(ex)){failures[snapshot.Binding]=ex.Message;}
         }
-        var remaining=new List<PlacementSnapshot>();
         foreach(var snapshot in snapshots)
         {
-            if(!attempted.Contains(snapshot.Binding)){remaining.Add(snapshot);continue;}
+            if(!attempted.Contains(snapshot.Binding))continue;
             try
             {
                 if(native.IsRestored(snapshot))continue;
-                remaining.Add(snapshot);
                 errors.Add(failures.GetValueOrDefault(snapshot.Binding,"Original window state changed during another restore: "+snapshot.Binding));
             }
             catch(Exception ex) when(IsExpected(ex))
-            {remaining.Add(snapshot);errors.Add(failures.GetValueOrDefault(snapshot.Binding,ex.Message));}
+            {errors.Add(failures.GetValueOrDefault(snapshot.Binding,ex.Message));}
         }
-        if(token.IsCancellationRequested)errors.Add("Undo canceled; remaining snapshot preserved.");
-        try{persist(remaining);}
+        if(token.IsCancellationRequested)errors.Add("Undo canceled; complete recovery snapshot preserved.");
+        // A retry can reorder an entry that is already correct. Do not lose its
+        // original state by consuming only part of this dependent batch.
+        if(errors.Count>0||attempted.Count!=snapshots.Count)return errors;
+        try{persist(Array.Empty<PlacementSnapshot>());}
         catch(Exception ex) when(IsExpected(ex)||ex is IOException)
         {errors.Add("Undo stopped because recovery state could not be saved: "+ex.Message);}
         return errors;

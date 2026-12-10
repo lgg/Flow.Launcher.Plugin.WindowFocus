@@ -6,7 +6,7 @@
   "Name": "Window Focus",
   "Description": "Name and switch windows, arrange multi-monitor workspaces, and save and apply layouts.",
   "Author": "lgg",
-  "Version": "2.0.6",
+  "Version": "2.0.7",
   "Language": "csharp",
   "Website": "https://github.com/lgg/Flow.Launcher.Plugin.WindowFocus",
   "ExecuteFileName": "Flow.Launcher.Plugin.WindowFocus.dll",

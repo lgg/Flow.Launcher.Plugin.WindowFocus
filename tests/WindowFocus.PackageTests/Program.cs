@@ -424,6 +424,12 @@ public static class Program
                 Assert(Above(hwnd,secondHwnd),"Saved active stack member is above the inactive member");
                 var firstBinding=(string)Property(Property(FindLive(hwnd),"Key"),"RecordKey");
                 var stackBindings=new[]{firstBinding,(string)Property(Property(FindLive(secondHwnd),"Key"),"RecordKey")};
+                Assert(SetWindowPos(secondHwnd,0,secondRect.Left+36,secondRect.Top+24,0,0,0x15),"Displace only one already placed member without reordering");
+                PumpUntil(()=>Position(secondHwnd)!=secondRect,"Only second member requires geometry recovery");
+                var repairApply=Call("Apply",stackPresetId,stackRevision,CancellationToken.None)!;
+                Assert((bool)Property(repairApply,"Complete")&&Position(hwnd)==firstRect,"Apply repairs displaced member without changing other member geometry");
+                var repairEntries=Items(Property(Call("State")!,"Undo"),"Windows").ToArray();
+                Assert(stackBindings.All(key=>repairEntries.Count(x=>(string)Property(x,"Binding")==key)==1),"Apply retains full original stack baseline even when one member is unchanged");
                 var repeatedApply=Call("Apply",stackPresetId,stackRevision,CancellationToken.None)!;
                 Assert((bool)Property(repeatedApply,"Complete"),"Reapplying already placed stack succeeds");
                 var beforeSwitchUndo=Property(Call("State")!,"Undo");
@@ -525,9 +531,19 @@ public static class Program
                     previousBinding.StartsWith(GetWindow(secondHwnd,3).ToInt64().ToString("X")+":",StringComparison.Ordinal):
                     actualZ==(int)Property(minimizedOriginal,"ZOrder");
                 if(retained)
-                    Assert(undoErrors.Any(e=>e.StartsWith("Geometry and show state restored; original z-order not verified:",StringComparison.Ordinal)),"Unverifiable minimized z-order explicitly retains recovery entry");
+                    Assert(undoErrors.Any(e=>e.StartsWith("Geometry and show state restored; original z-order not verified:",StringComparison.Ordinal)||e.Contains("Original window state changed during another restore: "+secondBinding,StringComparison.Ordinal)),"Unverifiable minimized z-order explicitly retains recovery entry");
                 else
                     Assert(exactOrder,"Consumed minimized recovery entry has independently verified original order");
+                var remainingKeys=remainingUndo is null?new HashSet<string>():Items(remainingUndo,"Windows").Select(x=>(string)Property(x,"Binding")).ToHashSet();
+                foreach(var snapshot in Items(beforeUndo,"Windows").Where(x=>!remainingKeys.Contains((string)Property(x,"Binding"))))
+                {
+                    var binding=(string)Property(snapshot,"Binding");
+                    var handleToCheck=binding==firstBinding?hwnd:secondHwnd;
+                    var previous=Property(snapshot,"PreviousBinding") as string;
+                    int z=0;
+                    for(nint cursor=handleToCheck;z<10000&&(cursor=GetWindow(cursor,3))!=0;)z++;
+                    Assert(previous is null?z==(int)Property(snapshot,"ZOrder"):previous.StartsWith(GetWindow(handleToCheck,3).ToInt64().ToString("X")+":",StringComparison.Ordinal),"Every consumed recovery entry has correct final order after all real restores");
+                }
 
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

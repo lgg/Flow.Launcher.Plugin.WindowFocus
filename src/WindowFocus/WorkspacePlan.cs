@@ -136,6 +136,7 @@ internal interface IWorkspacePlacement
     PlacementSnapshot Capture(LayoutPlacement placement);
     void Move(LayoutPlacement placement);
     bool Changed(PlacementSnapshot before);
+    bool IsRestored(PlacementSnapshot before)=>!Changed(before);
     void Restore(PlacementSnapshot before);
 }
 internal static class WorkspaceRecovery
@@ -158,7 +159,8 @@ internal static class WorkspaceRecovery
 internal static class WorkspaceExecution
 {
     public static LayoutReport Apply(LayoutPlan plan,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persistUndo,CancellationToken token,
-        Func<IReadOnlyList<PlacementResult>,PlacementResult?>? finish=null)
+        Func<IReadOnlyList<PlacementResult>,PlacementResult?>? finish=null,
+        IReadOnlyList<PlacementSnapshot>? passive=null)
     {
         var results=plan.Skipped.Select(s=>new PlacementResult(s.ProfileId,"Skipped",s.Reason)).ToList();
         if(token.IsCancellationRequested)return new(results,true);
@@ -170,7 +172,8 @@ internal static class WorkspaceExecution
             catch(Exception ex) when(IsExpected(ex)){results.Add(new(placement.ProfileId,"Failed",ex.Message));}
         }
         if(token.IsCancellationRequested)return new(results,true);
-        var undo=originals.Select(x=>x.Before).ToArray();
+        if(originals.Count==0)return new(results,token.IsCancellationRequested);
+        var undo=originals.Select(x=>x.Before).Concat(passive??Array.Empty<PlacementSnapshot>()).DistinctBy(s=>s.Binding,StringComparer.Ordinal).ToArray();
         // One window's native movement can change another window's z-order before its own turn.
         // Persist the entire captured set before the first mutation, including on partial cancellation.
         if(undo.Length>0)persistUndo(undo);
@@ -192,40 +195,69 @@ internal static class WorkspaceExecution
         if(!canceled&&finish?.Invoke(results) is { } finalResult)results.Add(finalResult);
         // Later stack moves may affect the z-order of earlier members. Compare all
         // captured windows only after the complete layout has been placed.
-        var changed=new List<PlacementSnapshot>();
+        bool anyChanged=false;
         foreach(var (placement,before) in originals)
         {
-            try{if(native.Changed(before))changed.Add(before);}
+            try{anyChanged|=native.Changed(before);}
             catch(Exception ex) when(IsExpected(ex))
             {
-                changed.Add(before);
+                anyChanged=true;
                 results.Add(new(placement.ProfileId,"Failed","Could not verify original window after placement: "+ex.Message));
             }
         }
-        if(changed.Count!=undo.Length)persistUndo(changed);
+        // Unchanged members are part of the original ordering baseline. A subsequent
+        // stack switch must not replace their original state with a later snapshot.
+        foreach(var snapshot in passive??Array.Empty<PlacementSnapshot>())
+        {
+            try{anyChanged|=native.Changed(snapshot);}
+            catch(Exception ex) when(IsExpected(ex))
+            {
+                anyChanged=true;
+                results.Add(new(originals[0].Placement.ProfileId,"Failed","Could not verify affected window: "+ex.Message));
+            }
+        }
+        if(!anyChanged)persistUndo(Array.Empty<PlacementSnapshot>());
         return new(results,canceled||token.IsCancellationRequested);
     }
     public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist,CancellationToken token=default)
     {
         var errors=new List<string>();
-        var remaining=snapshots.ToList();
+        if(snapshots.Count==0)return errors;
+        if(token.IsCancellationRequested)return new[]{"Undo canceled; remaining snapshot preserved."};
+        // Check the store before touching HWNDs. Keep the entire write-ahead batch
+        // until final verification because later restores can change earlier ones.
+        try{persist(snapshots);}
+        catch(Exception ex) when(IsExpected(ex)||ex is IOException)
+        {return new[]{"Undo stopped because recovery state could not be saved: "+ex.Message};}
+        var attempted=new HashSet<string>(StringComparer.Ordinal);
+        var failures=new Dictionary<string,string>(StringComparer.Ordinal);
         foreach(var snapshot in snapshots.OrderBy(s=>s.ZOrder))
         {
-            if(token.IsCancellationRequested){errors.Add("Undo canceled; remaining snapshot preserved.");break;}
+            if(token.IsCancellationRequested)break;
+            attempted.Add(snapshot.Binding);
             try
             {
-                if(native.Changed(snapshot))native.Restore(snapshot);
+                if(!native.IsRestored(snapshot))native.Restore(snapshot);
             }
-            catch(Exception ex) when(IsExpected(ex)){errors.Add(ex.Message);continue;}
-            var next=remaining.Where(s=>s.Binding!=snapshot.Binding).ToList();
-            try{persist(next);}
-            catch(Exception ex) when(IsExpected(ex)||ex is IOException)
-            {
-                errors.Add("Undo stopped because recovery state could not be saved: "+ex.Message);
-                break;
-            }
-            remaining=next;
+            catch(Exception ex) when(IsExpected(ex)){failures[snapshot.Binding]=ex.Message;}
         }
+        var remaining=new List<PlacementSnapshot>();
+        foreach(var snapshot in snapshots)
+        {
+            if(!attempted.Contains(snapshot.Binding)){remaining.Add(snapshot);continue;}
+            try
+            {
+                if(native.IsRestored(snapshot))continue;
+                remaining.Add(snapshot);
+                errors.Add(failures.GetValueOrDefault(snapshot.Binding,"Original window state changed during another restore: "+snapshot.Binding));
+            }
+            catch(Exception ex) when(IsExpected(ex))
+            {remaining.Add(snapshot);errors.Add(failures.GetValueOrDefault(snapshot.Binding,ex.Message));}
+        }
+        if(token.IsCancellationRequested)errors.Add("Undo canceled; remaining snapshot preserved.");
+        try{persist(remaining);}
+        catch(Exception ex) when(IsExpected(ex)||ex is IOException)
+        {errors.Add("Undo stopped because recovery state could not be saved: "+ex.Message);}
         return errors;
     }
     private static bool IsExpected(Exception ex)=>ex is InvalidOperationException or System.ComponentModel.Win32Exception or InvalidDataException or UnauthorizedAccessException or ArgumentException;

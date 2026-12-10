@@ -135,6 +135,23 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         });
         return changed;
     }
+    public bool IsRestored(PlacementSnapshot before)
+    {
+        var key=Parse(before.Binding);
+        var monitor=RequireMonitor(before.MonitorId);
+        var h=Require(key);
+        bool restored=false;
+        Native.InPhysicalPixels(()=>{
+            bool minimized=Native.IsIconic(h),maximized=!minimized&&Native.IsZoomed(h);
+            restored=minimized==before.Minimized&&maximized==before.Maximized&&
+                Geometry.PlacementMatches(minimized||maximized?Native.NormalBounds(h):Native.Bounds(h),before.Bounds)&&
+                Native.MonitorFromWindow(h,2)==monitor.Handle&&(!before.OriginalWork.Valid||before.OriginalWork==monitor.Work)&&
+                ((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==before.Topmost&&
+                (before.PreviousBinding is { } previous?Previous(h)==previous:ZIndex(h)==before.ZOrder);
+        });
+        Require(key);RequireMonitor(before.MonitorId);
+        return restored;
+    }
     public void Restore(PlacementSnapshot before)
     {
         var key=Parse(before.Binding);

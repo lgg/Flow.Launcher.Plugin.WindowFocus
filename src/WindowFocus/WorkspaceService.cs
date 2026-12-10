@@ -282,8 +282,14 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         if(WorkspaceRecovery.Current(undo,DateTimeOffset.UtcNow) is null)
             throw new InvalidOperationException("Undo has expired.");
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
-        profiles.EditWorkspace(ClearActive);
-        return WorkspaceExecution.Undo(undo.Windows,adapter,remaining=>profiles.EditWorkspace(s=>s.Undo=remaining.Count==0?null:undo with{Windows=remaining.ToList()}),token);
+        bool began=false;
+        return WorkspaceExecution.Undo(undo.Windows,adapter,remaining=>{
+            profiles.EditWorkspace(s=>{
+                if(!began)ClearActive(s);
+                s.Undo=remaining.Count==0?null:undo with{Windows=remaining.ToList()};
+            });
+            began=true;
+        },token);
     }
     public Guid Stack(int direction,Identity? previous=null,Guid? selectedZone=null)
     {

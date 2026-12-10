@@ -279,7 +279,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var data=Read();
         if(token.IsCancellationRequested)return new[]{"Undo canceled."};
         if(data.State.Undo is not { } undo)return new[]{"No undo snapshot is available."};
-        if(DateTimeOffset.UtcNow-undo.Created>TimeSpan.FromHours(24)||undo.Created>DateTimeOffset.UtcNow)
+        if(WorkspaceRecovery.Current(undo,DateTimeOffset.UtcNow) is null)
             throw new InvalidOperationException("Undo has expired.");
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
         profiles.EditWorkspace(ClearActive);
@@ -313,6 +313,17 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var selected=byProfile[next];
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
         adapter.VerifyZoneMember(selected,allowMinimized:true);
+        if(preset.Undo)
+        {
+            var now=DateTimeOffset.UtcNow;
+            var original=WorkspaceRecovery.Current(state.Undo,now);
+            var additional=WorkspaceRecovery.CaptureMissing(original,members,adapter);
+            if(additional.Count>0)
+                profiles.EditWorkspace(s=>{
+                    if(s.ActiveSession!=state.ActiveSession)throw new InvalidOperationException("Active layout changed.");
+                    s.Undo=WorkspaceRecovery.Extend(original,additional,now);
+                });
+        }
         adapter.Raise(selected.Key,peers.Where(w=>w.Key!=selected.Key).Select(w=>w.Key).ToArray());
         adapter.VerifyZoneMember(selected);
         profiles.EditWorkspace(s=>s.SessionStacks[zone.Id]=next);

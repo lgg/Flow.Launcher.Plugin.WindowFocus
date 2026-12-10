@@ -59,7 +59,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
             if(source is null)throw new InvalidOperationException("The original monitor is unavailable.");
             string id=source.LayoutId;
             RequireMonitor(id);
-            var bounds=Native.NormalBounds(h);
+            var bounds=minimized||maximized?Native.NormalBounds(h):Native.Bounds(h);
             if(!bounds.Valid)throw new InvalidOperationException("Original window placement is unavailable.");
             snapshot=new(placement.Key.RecordKey,id,bounds,minimized,maximized,ZIndex(h),(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,Previous(h),source.Work);
         });
@@ -112,7 +112,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         bool changed=false;
         Native.InPhysicalPixels(()=>{
             var h=Require(key);
-            changed=Native.NormalBounds(h)!=before.Bounds||Native.IsIconic(h)!=before.Minimized||
+            changed=(Native.IsIconic(h)||Native.IsZoomed(h)?Native.NormalBounds(h):Native.Bounds(h))!=before.Bounds||Native.IsIconic(h)!=before.Minimized||
                 (!Native.IsIconic(h)&&Native.IsZoomed(h))!=before.Maximized||Previous(h)!=before.PreviousBinding||ZIndex(h)!=before.ZOrder;
         });
         return changed;

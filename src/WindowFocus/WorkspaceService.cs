@@ -52,14 +52,28 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         displays.Select(d=>new MonitorLayout(d.Id,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1))).ToList());
 
     public void Draft(WorkspacePreset preset,long baseRevision,IReadOnlyList<DisplayReference>? displays=null)
+        =>profiles.EditWorkspace(state=>SetDraft(state,preset,baseRevision,displays));
+    private static void SetDraft(WorkspaceState state,WorkspacePreset preset,long baseRevision,IReadOnlyList<DisplayReference>? displays)
     {
+        var current=state.Presets.FirstOrDefault(p=>p.Id==preset.Id);
+        if(current is not null&&current.Revision!=baseRevision||current is null&&baseRevision!=0)
+            throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
+        if(displays is not null)RememberDisplays(state,displays);
+        state.Draft=new(preset,baseRevision);
+    }
+    public WorkspacePreset AssignNew(OpenWindow window,string alias,string group,WorkspacePreset preset,long baseRevision,Guid destination,IReadOnlyList<DisplayReference> displays)
+    {
+        var bound=WindowActions.Bind(Current(window));
+        WorkspacePreset? result=null;
         profiles.EditWorkspace(state=>{
-            var current=state.Presets.FirstOrDefault(p=>p.Id==preset.Id);
-            if(current is not null&&current.Revision!=baseRevision||current is null&&baseRevision!=0)
-                throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
-            if(displays is not null)RememberDisplays(state,displays);
-            state.Draft=new(preset,baseRevision);
+            if(state.Profiles.Any(p=>p.Binding==bound.Key.RecordKey))throw new InvalidOperationException("This window already has a profile. Refresh the inventory.");
+            var id=Guid.NewGuid();
+            var next=WorkspaceGeometry.Assign(preset,id,destination);
+            state.Profiles.Add(new(id,new Profile(alias.Trim(),group.Trim()),bound.Key.RecordKey,bound.Path??bound.App,bound.WindowClass));
+            SetDraft(state,next,baseRevision,displays);
+            result=next;
         });
+        return result??throw new InvalidOperationException("Assignment was not saved.");
     }
     private static void RememberDisplays(WorkspaceState state,IReadOnlyList<DisplayReference> displays)
     {

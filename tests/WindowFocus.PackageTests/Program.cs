@@ -83,6 +83,13 @@ public static class Program
     [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hwnd,out NativeRect rect);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd,uint command);
+    private static bool Above(nint first,nint second)
+    {
+        for(int i=0;i<10000&&(second=GetWindow(second,3))!=0;i++)
+            if(second==first)return true;
+        return false;
+    }
     private static (int Left,int Top,int Right,int Bottom) Position(nint hwnd)
     {
         Assert(GetWindowRect(hwnd,out var rect),"Read actual fixture rectangle");
@@ -347,6 +354,68 @@ public static class Program
                 after=Position(hwnd);
                 Assert(Math.Abs(after.Left-displaced.Left)<=8&&Math.Abs(after.Top-displaced.Top)<=8,"Undo restores pre-Apply fixture location");
                 Assert(!app.Windows.OfType<Window>().Any(w=>w.Title=="Window Focus — Workspace"),"Workspace closes and detaches its view");
+                // Exercise service entry points on the same STA worker used by the installed plugin.
+                var service=entry.GetField("workspace",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
+                object? NativeCall(Func<object?> call)
+                {
+                    object? value=null;
+                    var task=(Task)workerRun.Invoke(worker,new object[]{(Action)(()=>value=call()),CancellationToken.None})!;
+                    task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+                    return value;
+                }
+                object? Call(string method,params object?[] values)=>NativeCall(()=>service.GetType().GetMethods().Single(m=>m.Name==method&&m.GetParameters().Length==values.Length).Invoke(service,values));
+                static object Property(object target,string name)=>target.GetType().GetProperty(name)!.GetValue(target)!;
+                static IEnumerable<object> Items(object target,string name)=>((System.Collections.IEnumerable)Property(target,name)).Cast<object>();
+                object FindLive(nint target)
+                {
+                    var current=Call("Read")!;
+                    return Items(current,"Windows").Single(w=>(nint)Property(Property(w,"Key"),"Handle")==target);
+                }
+                var state=Call("State")!;
+                var durable=Items(state,"Profiles").Single(p=>(string)Property(Property(p,"Details"),"Alias")=="Package Test Alias");
+                var profileId=(Guid)Property(durable,"Id");
+                var preset=Items(state,"Presets").Single(p=>(string)Property(p,"Name")=="Package fixture layout");
+                var presetId=(Guid)Property(preset,"Id");var revision=(long)Property(preset,"Revision");
+                Call("Bind",profileId,FindLive(secondHwnd));
+                Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Explicit rebind marks the chosen real window");
+                var rebound=RunQuery("Package Test Alias",true).Single(r=>r.Title=="Package Test Alias");
+                Assert(rebound.RecordKey.StartsWith(secondHwnd.ToInt64().ToString("X")+":",StringComparison.Ordinal),"Rebind moves the alias to the exact selected HWND, not the former one");
+                var ignoreType=entry.Assembly.GetType("WindowFocus.IgnoreKind",true)!;
+                Call("Ignore",FindLive(secondHwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
+                Assert(!RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Ignored bound window disappears from normal search");
+                var preview=Call("Preview",presetId,revision)!;
+                Assert(!Items(preview,"Placements").Any()&&Items(preview,"Skipped").Any(x=>(string)Property(x,"Reason")=="Ignored"),"Same ignore rule excludes Apply without deleting its assignment");
+                var rule=Items(Call("State")!,"IgnoreRules").Single();
+                Call("RemoveRule",(Guid)Property(rule,"Id"));
+                Assert(RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Removing ignore rule restores eligibility");
+                var portable=Path.Combine(testDir,"layout.json");
+                Call("Export",presetId,revision,portable);
+                using(var json=JsonDocument.Parse(File.ReadAllText(portable)))
+                    Assert(json.RootElement.GetProperty("Profiles").EnumerateArray().All(p=>p.GetProperty("Binding").ValueKind==JsonValueKind.Null&&p.GetProperty("Application").ValueKind==JsonValueKind.Null),"Portable preset excludes live identifiers and executable paths");
+                var geometryBefore=Position(hwnd);var geometrySecond=Position(secondHwnd);
+                var imported=Call("Import",portable)!;
+                Assert(Position(hwnd)==geometryBefore&&Position(secondHwnd)==geometrySecond,"Import is draft-only and does not move windows");
+                var firstProfile=(Guid)Call("Name",FindLive(hwnd),"Stack fixture","Test")!;
+                var zone=Items(imported,"Layouts").SelectMany(m=>Items(m,"Zones")).Single(z=>Items(z,"Stack").Cast<Guid>().Contains(profileId));
+                var zoneId=(Guid)Property(zone,"Id");
+                var geometry=entry.Assembly.GetType("WindowFocus.WorkspaceGeometry",true)!;
+                var edited=geometry.GetMethod("Assign")!.Invoke(null,new object?[]{imported,firstProfile,(Guid?)zoneId})!;
+                Call("Draft",edited,0L,null);
+                var savedStack=Call("Save",Property(Call("State")!,"Draft"))!;
+                Assert(Position(hwnd)==geometryBefore&&Position(secondHwnd)==geometrySecond,"Assign and Save do not alter real geometry");
+                Call("RenameProfile",profileId,"Rebound shared profile","Test");
+                Assert(RunQuery("Rebound shared profile",true).Single(r=>r.Title=="Rebound shared profile").RecordKey.StartsWith(secondHwnd.ToInt64().ToString("X")+":",StringComparison.Ordinal),"Shared profile rename preserves live identity");
+                var savedState=Call("State")!;
+                Assert(Items(savedState,"Presets").Count(p=>Items(p,"Layouts").SelectMany(m=>Items(m,"Zones")).Any(z=>Items(z,"Stack").Cast<Guid>().Contains(profileId)))==2,"Both presets reference one durable profile");
+                var stackPresetId=(Guid)Property(savedStack,"Id");var stackRevision=(long)Property(savedStack,"Revision");
+                var stackReport=Call("Apply",stackPresetId,stackRevision,CancellationToken.None)!;
+                Assert((bool)Property(stackReport,"Complete"),"Apply real two-member stack succeeds");
+                var firstRect=Position(hwnd);var secondRect=Position(secondHwnd);
+                Assert(Math.Abs(firstRect.Left-secondRect.Left)<=8&&Math.Abs(firstRect.Top-secondRect.Top)<=8,"Real stack members share one target rectangle");
+                Assert(Above(hwnd,secondHwnd),"Saved active stack member is above the inactive member");
+                Call("Stack",1,null,(Guid?)zoneId);
+                Assert(Above(secondHwnd,hwnd),"Stack navigation raises selected member without moving either rectangle");
+                Assert(Position(hwnd)==firstRect&&Position(secondHwnd)==secondRect,"Stack navigation leaves real geometry unchanged");
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");

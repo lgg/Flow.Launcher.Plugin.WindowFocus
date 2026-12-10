@@ -217,27 +217,28 @@ internal sealed partial class WorkspaceWindow
     {
         var preset=Current??throw new InvalidOperationException("Create a preset before assigning windows.");
         var layout=preset.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
-        if(layout is null){monitorId=display.Id;zoneId=null;RenderProperties();status.Text="Select Add monitor layout in properties before assigning.";return;}
-        var zone=layout.Zones.FirstOrDefault(z=>z.Stack.Count==0)??layout.Zones.FirstOrDefault();
-        if(zone is null)throw new InvalidOperationException("Create a zone on the monitor first.");
-        await Assign(row,zone.Id);
+        if(layout is null)
+        {
+            layout=new(display.Id,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1));
+            preset=preset with{Layouts=preset.Layouts.Append(layout).ToList()};
+        }
+        else if(layout.Zones.Count==0)
+        {
+            var next=layout with{Zones=WorkspaceGeometry.Grid(1,1)};
+            preset=preset with{Layouts=preset.Layouts.Select(m=>m.MonitorId==layout.MonitorId?next:m).ToList()};
+            layout=next;
+        }
+        var zone=layout.Zones.FirstOrDefault(z=>z.Stack.Count==0)??layout.Zones[0];
+        await Assign(row,zone.Id,preset);
     }
-    private async Task Assign(InventoryRow row,Guid destination)
+    private async Task Assign(InventoryRow row,Guid destination,WorkspacePreset? proposed=null)
     {
-        var preset=Current??throw new InvalidOperationException("Create a preset first.");
+        var preset=proposed??Current??throw new InvalidOperationException("Create a preset first.");
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
         if(row.Live is { } live&&(data.Ignored(live)||live.Restricted))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
         if(row.Profile is null&&zone.Stack.Count>0&&dropMode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
-        Guid profileId;
-        if(row.Profile is { } profile)profileId=profile.Id;
-        else
-        {
-            if(row.Live is not { } unnamed)throw new InvalidOperationException("Window unavailable.");
-            var input=Editor.Edit("Assign window","Confirm the identity and optionally enter a private name.",new[]{("Alias",""),("Group","")},dark);
-            if(input is null)return;
-            profileId=await worker.RunAsync(()=>service.Name(unnamed,input[0],input[1]),Token);
-        }
-        if(zone.Stack.Contains(profileId)){await Edit(preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==destination?z with{Active=profileId}:z).ToList()}).ToList()});return;}
+        Guid? profileId=row.Profile?.Id;
+        if(profileId is { } existing&&zone.Stack.Contains(existing)){await Edit(preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==destination?z with{Active=existing}:z).ToList()}).ToList()});return;}
         if(zone.Stack.Count>0&&dropMode=="Split")
         {
             var pair=WorkspaceGeometry.Split(zone,true);
@@ -246,13 +247,24 @@ internal sealed partial class WorkspaceWindow
         }
         else if(zone.Stack.Count>0&&dropMode=="Swap")
         {
-            var old=preset.Layouts.SelectMany(m=>m.Zones).FirstOrDefault(z=>z.Stack.Contains(profileId));
+            var old=preset.Layouts.SelectMany(m=>m.Zones).FirstOrDefault(z=>z.Stack.Contains(profileId!.Value));
             if(old is null)throw new InvalidOperationException("Swap requires a window already assigned to another zone.");
             Guid other=zone.Active??zone.Stack[^1];
-            await Edit(WorkspaceGeometry.Swap(preset,profileId,other));return;
+            await Edit(WorkspaceGeometry.Swap(preset,profileId!.Value,other));return;
         }
-        zoneId=destination;monitorId=preset.Layouts.Single(m=>m.Zones.Any(z=>z.Id==destination)).MonitorId;
-        await Edit(WorkspaceGeometry.Assign(preset,profileId,destination));changed();await Refresh();
+        if(profileId is { } existingId)
+        {
+            zoneId=destination;monitorId=preset.Layouts.Single(m=>m.Zones.Any(z=>z.Id==destination)).MonitorId;
+            await Edit(WorkspaceGeometry.Assign(preset,existingId,destination));changed();await Refresh();return;
+        }
+        if(row.Live is not { } unnamed)throw new InvalidOperationException("Window unavailable.");
+        var input=Editor.Edit("Assign window","Confirm the identity and optionally enter a private name.",new[]{("Alias",""),("Group","")},dark);
+        if(input is null)return;
+        var current=Current??throw new InvalidOperationException("Create a preset first.");
+        long revision=draft?.BaseRevision??selected?.Revision??0;
+        var assigned=await worker.RunAsync(()=>service.AssignNew(unnamed,input[0],input[1],preset,revision,destination,data.Displays),Token);
+        zoneId=destination;monitorId=assigned.Layouts.Single(m=>m.Zones.Any(z=>z.Id==destination)).MonitorId;
+        undoEdits.Push(current);redoEdits.Clear();draft=new(assigned,revision);changed();await Refresh();
     }
     private async Task BindSelected()
     {

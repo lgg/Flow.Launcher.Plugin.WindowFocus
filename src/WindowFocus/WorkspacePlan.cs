@@ -24,7 +24,7 @@ internal static class WorkspacePlanner
         var placements=new List<LayoutPlacement>();
         var skipped=new List<LayoutNotice>();
         var assigned=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
-        var primary=displays.SingleOrDefault(d=>d.Primary);
+        var primary=displays.FirstOrDefault(d=>d.Primary);
         var profiles=state.Profiles.ToDictionary(p=>p.Id);
         var reserved=new List<(string Monitor,NormalRect Rect,bool Fallback)>();
         foreach(var layout in preset.Layouts.OrderByDescending(m=>displays.Any(d=>d.Id==m.MonitorId)))

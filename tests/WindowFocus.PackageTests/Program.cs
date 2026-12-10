@@ -428,6 +428,35 @@ public static class Program
                 Assert(!(bool)Property(skippedApply,"Complete")&&!Items(skippedApply,"Results").Any(x=>(string)Property(x,"Status")=="Applied"),"Apply with all members ignored reports skipped placements");
                 Assert(Property(Call("State")!,"Undo") is null,"New skipped Apply cannot retain a previous layout's Undo");
 
+                var latePreset=Items(Call("State")!,"Presets").Single(p=>(Guid)Property(p,"Id")==stackPresetId);
+                var lateProperty=latePreset.GetType().GetProperty("Late")!;
+                lateProperty.SetValue(latePreset,Enum.Parse(lateProperty.PropertyType,"Confirm"));
+                Call("Draft",latePreset,stackRevision,null);
+                var lateSaved=Call("Save",Property(Call("State")!,"Draft"))!;
+                long lateRevision=(long)Property(lateSaved,"Revision");
+                string secondBinding=(string)Property(Property(FindLive(secondHwnd),"Key"),"RecordKey");
+                Guid RuleForSecond()=> (Guid)Property(Items(Call("State")!,"IgnoreRules").Single(rule=>(string)Property(rule,"Pattern")==secondBinding),"Id");
+                foreach(var otherRule in Items(Call("State")!,"IgnoreRules").Where(rule=>(string)Property(rule,"Pattern")!=secondBinding).ToArray())
+                    Call("RemoveRule",(Guid)Property(otherRule,"Id"));
+                Assert(SetWindowPos(secondHwnd,0,secondRect.Left+36,secondRect.Top+24,0,0,0x15),"Displace late fixture before Apply");
+                PumpUntil(()=>Position(secondHwnd)!=secondRect,"Late fixture is outside its saved zone");
+                Call("Apply",stackPresetId,lateRevision,CancellationToken.None);
+                Call("RemoveRule",RuleForSecond());
+                object PendingLate()=>((System.Collections.IEnumerable)Call("LateSuggestions")!).Cast<object>().Single();
+                var staleLate=PendingLate();
+                Call("Ignore",FindLive(secondHwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
+                Call("Apply",stackPresetId,lateRevision,CancellationToken.None);
+                Call("RemoveRule",RuleForSecond());
+                var freshLate=PendingLate();
+                var lateBefore=Position(secondHwnd);
+                bool staleRejected=false;
+                try{Call("ApplyLate",staleLate,true);}
+                catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){staleRejected=true;}
+                Assert(staleRejected&&Position(secondHwnd)==lateBefore,"Stale approval from same preset revision cannot move a real window");
+                var lateReport=Call("ApplyLate",freshLate,true)!;
+                Assert((bool)Property(lateReport,"Complete"),"Fresh approval places real late fixture");
+                Assert(Math.Abs(Position(secondHwnd).Left-firstRect.Left)<=8&&Math.Abs(Position(secondHwnd).Top-firstRect.Top)<=8&&Above(hwnd,secondHwnd),"Late member enters its zone beneath the already placed live member");
+
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");

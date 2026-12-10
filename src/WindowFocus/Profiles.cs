@@ -145,14 +145,14 @@ internal sealed class Profiles
     private UserSettings Clone()=>new(){Workspace=CopyWorkspace(state.Workspace),Profiles=new(state.Profiles),MonitorNames=new(state.MonitorNames,StringComparer.OrdinalIgnoreCase),PreferNamed=state.PreferNamed,CurrentOnly=state.CurrentOnly,AdvancedDesktopActions=state.AdvancedDesktopActions,UseDialogEditor=state.UseDialogEditor};
     private static WorkspaceState? CopyWorkspace(WorkspaceState? value)=>value is null?null:
         JsonSerializer.Deserialize<WorkspaceState>(JsonSerializer.Serialize(value));
-    public (Guid Id,long Revision,LatePolicy Policy)? LateConfiguration
+    public (Guid Id,long Revision,Guid Session,LatePolicy Policy)? LateConfiguration
     {
         get
         {
             var ws=Volatile.Read(ref state).Workspace;
             if(ws is null||ws.ActivePreset is not { } id||ws.ActiveRevision is not { } rev||ws.LatePaused||ws.Draft is not null)return null;
             var preset=ws.Presets.FirstOrDefault(p=>p.Id==id&&p.Revision==rev);
-            return preset is null||preset.Late==LatePolicy.Manual?null:(id,rev,preset.Late);
+            return preset is null||preset.Late==LatePolicy.Manual?null:(id,rev,ws.ActiveSession,preset.Late);
         }
     }
     public IReadOnlyList<IgnoreRule> IgnoreRules => Volatile.Read(ref state).Workspace?.IgnoreRules.ToArray()??Array.Empty<IgnoreRule>();

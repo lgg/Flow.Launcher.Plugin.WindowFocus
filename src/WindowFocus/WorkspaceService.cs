@@ -115,7 +115,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     }
     private static void ClearActive(WorkspaceState state)
     {
-        state.ActivePreset=null;state.ActiveRevision=null;state.Partial=false;state.LatePaused=false;state.SessionStacks.Clear();state.LateHandled.Clear();
+        state.ActivePreset=null;state.ActiveRevision=null;state.ActiveSession=Guid.NewGuid();state.Partial=false;state.LatePaused=false;state.SessionStacks.Clear();state.LateHandled.Clear();
     }
     private static WorkspacePreset RequirePreset(WorkspaceState state,Guid id,long revision)
     {

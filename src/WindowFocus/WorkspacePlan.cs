@@ -6,6 +6,7 @@ internal sealed record LayoutWindow(Identity Key,string? MonitorId,Area Bounds,b
     bool Minimized,bool Maximized,bool Topmost);
 internal sealed record LayoutPlacement(Guid ProfileId,Identity Key,string MonitorId,Area Target,bool Minimize,Guid? ZoneId,bool Raise,IReadOnlyList<Identity>? Peers=null);
 internal sealed record LayoutNotice(Guid ProfileId,string Reason);
+internal sealed record LateSuggestion(Guid ProfileId,Identity Key,Guid ZoneId,Guid PresetId,long Revision,Guid Session,string MonitorId,Area Target);
 internal sealed record LayoutPlan(IReadOnlyList<LayoutPlacement> Placements,IReadOnlyList<LayoutNotice> Skipped);
 internal static class WorkspacePlanner
 {
@@ -16,6 +17,19 @@ internal static class WorkspacePlanner
         if(preset is null)return Array.Empty<LayoutPlacement>();
         var handled=state.LateHandled.ToHashSet(StringComparer.Ordinal);
         return Plan(state,preset,displays,windows).Placements.Where(p=>p.ZoneId.HasValue&&!handled.Contains(p.Key.RecordKey)).ToArray();
+    }
+    public static IReadOnlyList<LateSuggestion> LateSuggestions(WorkspaceState state,IReadOnlyList<DisplayReference> displays,IReadOnlyList<LayoutWindow> windows)
+    {
+        if(state.ActivePreset is not { } id||state.ActiveRevision is not { } revision)return Array.Empty<LateSuggestion>();
+        return LatePlacements(state,displays,windows).Select(p=>new LateSuggestion(p.ProfileId,p.Key,p.ZoneId!.Value,id,revision,state.ActiveSession,p.MonitorId,p.Target)).ToArray();
+    }
+    public static IReadOnlyList<LayoutPlacement> PlacedPeers(WorkspaceState state,LayoutPlan plan,LayoutPlacement target,IReadOnlyList<LayoutWindow> windows)
+    {
+        var handled=state.LateHandled.ToHashSet(StringComparer.Ordinal);
+        var live=windows.Where(w=>!w.Minimized&&!w.Maximized&&w.Current&&!w.Restricted&&!w.Ignored)
+            .GroupBy(w=>w.Key).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.Single());
+        return plan.Placements.Where(p=>p.ZoneId==target.ZoneId&&p.Key!=target.Key&&handled.Contains(p.Key.RecordKey)&&
+            live.TryGetValue(p.Key,out var w)&&w.MonitorId==p.MonitorId&&Geometry.PlacementMatches(w.Bounds,p.Target)).ToArray();
     }
     public static LayoutPlan Plan(WorkspaceState state,WorkspacePreset preset,IReadOnlyList<DisplayReference> displays,IReadOnlyList<LayoutWindow> windows)
     {
@@ -117,7 +131,6 @@ internal static class WorkspaceExecution
         Func<IReadOnlyList<PlacementResult>,PlacementResult?>? finish=null)
     {
         var results=plan.Skipped.Select(s=>new PlacementResult(s.ProfileId,"Skipped",s.Reason)).ToList();
-        var undo=new List<PlacementSnapshot>();
         if(token.IsCancellationRequested)return new(results,true);
         var originals=new List<(LayoutPlacement Placement,PlacementSnapshot Before)>();
         foreach(var placement in plan.Placements)
@@ -126,13 +139,15 @@ internal static class WorkspaceExecution
             try{originals.Add((placement,native.Capture(placement)));}
             catch(Exception ex) when(IsExpected(ex)){results.Add(new(placement.ProfileId,"Failed",ex.Message));}
         }
+        if(token.IsCancellationRequested)return new(results,true);
+        var undo=originals.Select(x=>x.Before).ToArray();
+        // One window's native movement can change another window's z-order before its own turn.
+        // Persist the entire captured set before the first mutation, including on partial cancellation.
+        if(undo.Length>0)persistUndo(undo);
         bool canceled=false;
-        foreach(var (placement,before) in originals)
+        foreach(var (placement,_) in originals)
         {
             if(token.IsCancellationRequested){canceled=true;break;}
-            // Write-ahead snapshot: recovery remains possible if the process exits during native placement.
-            undo.Add(before);
-            persistUndo(undo);
             try
             {
                 native.Move(placement);
@@ -148,17 +163,16 @@ internal static class WorkspaceExecution
         // Later stack moves may affect the z-order of earlier members. Compare all
         // captured windows only after the complete layout has been placed.
         var changed=new List<PlacementSnapshot>();
-        foreach(var before in undo)
+        foreach(var (placement,before) in originals)
         {
             try{if(native.Changed(before))changed.Add(before);}
             catch(Exception ex) when(IsExpected(ex))
             {
                 changed.Add(before);
-                var placement=originals.First(x=>x.Before.Binding==before.Binding).Placement;
                 results.Add(new(placement.ProfileId,"Failed","Could not verify original window after placement: "+ex.Message));
             }
         }
-        if(changed.Count!=undo.Count)persistUndo(changed);
+        if(changed.Count!=undo.Length)persistUndo(changed);
         return new(results,canceled);
     }
     public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist,CancellationToken token=default)

@@ -14,7 +14,7 @@ internal sealed record IgnoreRule(Guid Id,IgnoreKind Kind,string Pattern,bool En
 internal sealed record NormalRect(double X,double Y,double Width,double Height)
 {
     public bool Valid => double.IsFinite(X)&&double.IsFinite(Y)&&double.IsFinite(Width)&&double.IsFinite(Height)
-        && X>=0 && Y>=0 && Width>0 && Height>0 && X+Width<=1.000000001 && Y+Height<=1.000000001;
+        && X>=0 && X<1 && Y>=0 && Y<1 && Width>0 && Height>0 && X+Width>X && Y+Height>Y && X+Width<=1.000000001 && Y+Height<=1.000000001;
     public Area ToPixels(Area work,int gap=0)
     {
         if(!Valid || !work.Valid || gap<0 || gap>200)throw new InvalidDataException("Invalid placement geometry.");
@@ -54,6 +54,7 @@ internal sealed class WorkspaceState
     public WorkspaceDraft? Draft {get;set;}
     public Guid? ActivePreset {get;set;}
     public long? ActiveRevision {get;set;}
+    public Guid ActiveSession {get;set;}=Guid.NewGuid();
     public bool Partial {get;set;}
     public bool LatePaused {get;set;}
     public WorkspaceUndo? Undo {get;set;}
@@ -87,7 +88,7 @@ internal sealed class WorkspaceState
             Require(Draft.Preset is not null&&Draft.BaseRevision>=0,"Invalid draft.");
             ValidatePreset(Draft.Preset,ids);
         }
-        Require(ActivePreset is null?ActiveRevision is null:Presets.Any(p=>p.Id==ActivePreset)&&ActiveRevision is >=0,"Invalid active preset.");
+        Require(ActiveSession!=Guid.Empty&&(ActivePreset is null?ActiveRevision is null:Presets.Any(p=>p.Id==ActivePreset)&&ActiveRevision is >=0),"Invalid active preset.");
         Require(SessionStacks.All(pair=>pair.Key!=Guid.Empty&&ids.Contains(pair.Value)),"Invalid stack session.");
         if(Undo is not null)Require(Undo.Windows is not null&&Undo.Windows.Count<=10000&&Undo.Windows.All(w=>w is not null&&Identity.TryParse(w.Binding,out _)&&(w.PreviousBinding is null||Identity.TryParse(w.PreviousBinding,out _))&&ValidId(w.MonitorId)&&ValidArea(w.Bounds)&&!(w.Minimized&&w.Maximized))&&Unique(Undo.Windows.Select(w=>w.Binding)),"Invalid undo snapshot.");
     }
@@ -122,14 +123,11 @@ internal static class WorkspaceGeometry
 {
     public static bool Overlaps(NormalRect a,NormalRect b)=>Math.Min(a.X+a.Width,b.X+b.Width)-Math.Max(a.X,b.X)>1e-9 &&
         Math.Min(a.Y+a.Height,b.Y+b.Height)-Math.Max(a.Y,b.Y)>1e-9;
-    public static void ValidateWeights(int count,IReadOnlyList<double>? weights)
+    public static void ValidateWeights(int count,IReadOnlyList<double>? weights)=>_ = Edges(count,weights);
+    private static double[] Edges(int count,IReadOnlyList<double>? weights)
     {
         if(count<1||count>5||weights is not null&&(weights.Count!=count||weights.Any(w=>!double.IsFinite(w)||w<=0)||!double.IsFinite(weights.Sum())))
             throw new InvalidDataException("Invalid grid proportions.");
-    }
-    private static double[] Edges(int count,IReadOnlyList<double>? weights)
-    {
-        ValidateWeights(count,weights);
         var result=new double[count+1];
         double sum=weights?.Sum()??count;
         for(int i=0;i<count;i++)result[i+1]=result[i]+(weights?[i]??1)/sum;

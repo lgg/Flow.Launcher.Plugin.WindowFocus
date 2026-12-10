@@ -11,7 +11,7 @@ internal sealed class LateWatcher : IDisposable
     private readonly DispatcherTimer timer;
     private readonly Native.WinEvent callback;
     private readonly HashSet<string> notified=new(StringComparer.Ordinal);
-    private (Guid Id,long Revision,LatePolicy Policy)? configuration;
+    private (Guid Id,long Revision,Guid Session,LatePolicy Policy)? configuration;
     private nint showHook,foregroundHook;
     private bool running,dirty,disposed;
     public LateWatcher(Profiles profiles,WorkspaceService workspace,StaWorker worker,Action<string> notify)

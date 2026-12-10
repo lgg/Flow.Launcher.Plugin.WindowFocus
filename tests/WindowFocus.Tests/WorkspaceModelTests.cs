@@ -16,6 +16,7 @@ internal static class WorkspaceModelTests
         var weightedLayout=new MonitorLayout("display",LayoutMode.Freeform,1,2,weighted,ColumnWeights:new(){1,3});
         assert(WorkspaceGeometry.Snap(new(.23,0,.76,1),weightedLayout)==new NormalRect(.25,0,.75,1),"Freeform snap uses weighted grid edges");
         Reject(()=>WorkspaceGeometry.Grid(1,2,null,new[]{double.Epsilon,double.MaxValue}),assert,"Reject grid proportions that round to an empty cell");
+        Reject(()=>WorkspaceState.ValidatePreset(new(Guid.NewGuid(),"Bad weights",0,new(){weightedLayout with{ColumnWeights=new(){double.Epsilon,double.MaxValue}}}),new HashSet<Guid>()),assert,"Imported presets reject collapsed grid weights before UI interaction");
         var merged=WorkspaceGeometry.Merge(weighted);
         assert(merged.Rect==new NormalRect(0,0,1,1),"Merge contiguous grid");
         var split=WorkspaceGeometry.Split(merged,true,.25);
@@ -23,6 +24,7 @@ internal static class WorkspaceModelTests
         var capture=NormalRect.Capture(new(-1100,-800,-500,-350),work);
         assert(capture.ToPixels(work)==new Area(-1001,-700,-500,-350),"Capture clips spanning windows");
         Reject(()=>new NormalRect(double.NaN,0,1,1).ToPixels(work),assert,"Reject nonfinite geometry");
+        assert(!new NormalRect(1,0,1e-12,1).Valid&&!new NormalRect(.5,0,double.Epsilon,1).Valid,"Reject zones with no representable interior before freeform dragging");
         Reject(()=>WorkspaceGeometry.Merge(new[]{grid[0],grid[6]}),assert,"Reject noncontiguous merge");
         var id=Guid.NewGuid();
         var ws=new WorkspaceState();

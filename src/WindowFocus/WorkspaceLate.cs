@@ -1,12 +1,10 @@
 namespace WindowFocus;
 
-internal sealed record LateSuggestion(Guid ProfileId,Identity Key,Guid ZoneId);
 internal sealed partial class WorkspaceService
 {
     internal static IReadOnlyList<LateSuggestion> Suggestions(WorkspaceInventory data)
     {
-        return WorkspacePlanner.LatePlacements(data.State,data.Displays,Live(data))
-            .Select(p=>new LateSuggestion(p.ProfileId,p.Key,p.ZoneId!.Value)).ToArray();
+        return WorkspacePlanner.LateSuggestions(data.State,data.Displays,Live(data));
     }
     public IReadOnlyList<LateSuggestion> LateSuggestions()=>Suggestions(Read());
     public LayoutReport ApplyLate(LateSuggestion suggestion,bool confirmed)
@@ -22,9 +20,8 @@ internal sealed partial class WorkspaceService
         var plan=WorkspacePlanner.Plan(state,preset,data.Displays,Live(data));
         var target=plan.Placements.Single(p=>p.ProfileId==suggestion.ProfileId&&p.Key==suggestion.Key&&p.ZoneId==suggestion.ZoneId);
         var zone=preset.Layouts.SelectMany(m=>m.Zones).Single(z=>z.Id==suggestion.ZoneId);
-        var active=state.SessionStacks.GetValueOrDefault(zone.Id,zone.Active??suggestion.ProfileId);
-        var activeWindow=plan.Placements.FirstOrDefault(p=>p.ProfileId==active&&p.ZoneId==zone.Id&&state.LateHandled.Contains(p.Key.RecordKey));
-        activeWindow??=plan.Placements.LastOrDefault(p=>p.ZoneId==zone.Id&&state.LateHandled.Contains(p.Key.RecordKey));
+        var activeWindow=WorkspacePlanner.PlacedPeers(state,plan,target,Live(data))
+            .Where(p=>WindowIdentity.IsAlive(p.Key)).OrderBy(p=>WorkspaceNative.ZIndex(p.Key.Handle)).FirstOrDefault();
         var native=new WorkspaceNative(desktops,profiles,data.Displays);
         var adapter=new LateAdapter(native,activeWindow?.Key);
         var now=DateTimeOffset.UtcNow;
@@ -33,8 +30,10 @@ internal sealed partial class WorkspaceService
         var created=previous?.Created??DateTimeOffset.UtcNow;
         profiles.EditWorkspace(s=>{
             RequirePreset(s,id,revision);
-            if(s.ActivePreset!=id||s.ActiveRevision!=revision||s.Draft is not null||s.LateHandled.Contains(target.Key.RecordKey))
+            if(s.ActivePreset!=id||s.ActiveRevision!=revision||s.ActiveSession!=suggestion.Session||s.LatePaused||s.Draft is not null||s.LateHandled.Contains(target.Key.RecordKey))
                 throw new InvalidOperationException("Active layout changed.");
+            var bound=s.Profiles.Where(p=>p.Binding is not null).Select(p=>p.Binding!).ToHashSet(StringComparer.Ordinal);
+            s.LateHandled.RemoveAll(key=>!bound.Contains(key));
             s.LateHandled.Add(target.Key.RecordKey);
         });
         void Persist(IReadOnlyList<PlacementSnapshot> snapshots)
@@ -57,6 +56,7 @@ internal sealed partial class WorkspaceService
         public void Restore(PlacementSnapshot before)=>native.Restore(before);
         public void Move(LayoutPlacement placement)
         {
+            if(active is not null)native.RequireStackBand(placement.Key,active);
             native.Move(placement);
             if(active is not null)native.Below(placement.Key,active);
         }

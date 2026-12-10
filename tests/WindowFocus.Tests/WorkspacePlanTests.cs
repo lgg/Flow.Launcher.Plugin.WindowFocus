@@ -38,6 +38,17 @@ internal static class WorkspacePlanTests
         var automatic=preset with{Revision=1,Late=LatePolicy.Automatic};
         state.Presets.Add(automatic);state.ActivePreset=automatic.Id;state.ActiveRevision=1;state.LateHandled.Add(second.RecordKey);
         assert(WorkspacePlanner.LatePlacements(state,displays,windows).Single().ProfileId==a.Id,"Late policy only places exact unprocessed assigned windows");
+        var suggestion=WorkspacePlanner.LateSuggestions(state,displays,windows).Single();
+        state.ActiveSession=Guid.NewGuid();
+        assert(!WorkspacePlanner.LateSuggestions(state,displays,windows).Contains(suggestion),"Reapplying the same revision invalidates old late approvals");
+        var fresh=WorkspacePlanner.LateSuggestions(state,displays,windows).Single();
+        var differentWork=new Area(-100,0,800,700);
+        assert(!WorkspacePlanner.LateSuggestions(state,new[]{new DisplayReference("primary","Primary",differentWork,differentWork,true)},windows).Contains(fresh),"Changed target geometry invalidates late approval");
+        var target=plan.Placements.Single(p=>p.ProfileId==a.Id);
+        assert(WorkspacePlanner.PlacedPeers(state,plan,target,windows).Count==0,"Attempted but unplaced stack member is not a late placement anchor");
+        var placedWindows=windows.Select(w=>w.Key==second?w with{Bounds=work}:w).ToArray();
+        assert(WorkspacePlanner.PlacedPeers(state,plan,target,placedWindows).Single().ProfileId==b.Id,"Late placement uses only verified colocated members");
+        assert(WorkspacePlanner.PlacedPeers(state,plan,target,placedWindows.Select(w=>w.Key==second?w with{Minimized=true}:w).ToArray()).Count==0,"Minimized member cannot serve as a late placement anchor");
         state.Draft=new(automatic,1);
         assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Editing pauses late placement");
         state.Draft=null;state.LatePaused=true;
@@ -55,6 +66,14 @@ internal static class WorkspacePlanTests
         var moved=new Fake(bounds,third,midCancel);
         var partial=WorkspaceExecution.Apply(plan,moved,s=>saved=s.ToList(),midCancel.Token);
         assert(partial.Canceled&&partial.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Mid-apply cancellation keeps only the changed window snapshot");
+        using var sideEffectCancel=new CancellationTokenSource();
+        var sideEffect=new Fake(bounds,third,sideEffectCancel,first);
+        int writes=0;
+        var sideEffectReport=WorkspaceExecution.Apply(plan,sideEffect,s=>{
+            if(writes++==0)assert(s.Count==2,"All original snapshots are durable before the first native mutation");
+            saved=s.ToList();
+        },sideEffectCancel.Token);
+        assert(sideEffectReport.Canceled&&saved.Count==2&&saved.Any(s=>s.Binding==first.RecordKey),"Cancellation preserves unattempted window changed indirectly by a native operation");
         using var lastCancel=new CancellationTokenSource();
         var lastMove=new Fake(bounds,third,lastCancel);
         bool finished=false;
@@ -69,14 +88,16 @@ internal static class WorkspacePlanTests
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
     }
-    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null):IWorkspacePlacement
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
         public PlacementSnapshot Capture(LayoutPlacement p)=>new(p.Key.RecordKey,p.MonitorId,bounds,false,false,0);
         public void Move(LayoutPlacement p)
         {
             if(p.Key==fail)throw new InvalidOperationException("Fixture refused move.");
-            changed.Add(p.Key.RecordKey);cancelAfterMove?.Cancel();
+            changed.Add(p.Key.RecordKey);
+            if(sideEffect is not null)changed.Add(sideEffect.RecordKey);
+            cancelAfterMove?.Cancel();
         }
         public bool Changed(PlacementSnapshot s)=>changed.Contains(s.Binding);
         public void Restore(PlacementSnapshot s)=>changed.Remove(s.Binding);

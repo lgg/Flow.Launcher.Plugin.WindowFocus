@@ -149,14 +149,22 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
             if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
         }
     }
-    public void Below(Identity key,Identity active)
+    public void RequireStackBand(Identity key,Identity active)
     {
         var h=Require(key);var after=Require(active);
         if(h==after)throw new InvalidOperationException("Cannot order a window beneath itself.");
         bool top=(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0,other=(Native.GetWindowLongPtr(after,-20).ToInt64()&8)!=0;
         if(top!=other)throw new InvalidOperationException("Mixed always-on-top stack cannot be reordered safely.");
+    }
+    public void Below(Identity key,Identity active)
+    {
+        RequireStackBand(key,active);
+        var h=key.Handle;var after=active.Handle;
+        bool top=(Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0;
         Native.Require(Native.SetWindowPos(h,after,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to order late stack member.");
-        Wait(key,()=>Native.GetWindow(h,3)==after,"The late window could not be placed beneath the active member.");
+        Wait(key,()=>WindowIdentity.IsAlive(active)&&Native.GetWindow(h,3)==after&&
+            ((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==top,"The late window could not be placed beneath the active member.");
+        RequireStackBand(key,active);
     }
     public void Raise(Identity key,IReadOnlyList<Identity>? peers=null)
     {
@@ -168,6 +176,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         var verified=(peers??Array.Empty<Identity>()).Where(WindowIdentity.IsAlive).Select(p=>p.Handle).ToHashSet();
         Wait(key,()=>{
             if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=top)return false;
+            if(peers is null)return Native.GetWindow(h,3)==0;
             var cursor=h;
             for(int i=0;i<10000&&(cursor=Native.GetWindow(cursor,3))!=0;i++)if(verified.Contains(cursor))return false;
             return true;

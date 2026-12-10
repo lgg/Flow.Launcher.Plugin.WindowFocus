@@ -1,14 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
-using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 
 namespace WindowFocus;
 
 internal sealed partial class WorkspaceWindow
 {
-    private void ApplyWorkspaceTheme()=>ApplyIsolatedTheme(this,dark);
     internal static void ApplyIsolatedTheme(Window window,bool dark)
     {
         bool highContrast=SystemParameters.HighContrast;
@@ -38,21 +36,21 @@ internal sealed partial class WorkspaceWindow
         var styles=(ResourceDictionary)XamlReader.Parse("""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
  <Style x:Key="WorkspaceScrollBar" TargetType="ScrollBar">
-  <Setter Property="Background" Value="{DynamicResource WorkspaceScrollTrack}"/><Setter Property="Width" Value="12"/><Setter Property="MinWidth" Value="12"/>
+  <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="Background" Value="{DynamicResource WorkspaceScrollTrack}"/><Setter Property="Width" Value="12"/><Setter Property="MinWidth" Value="12"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
    <Border Background="{TemplateBinding Background}" CornerRadius="5">
     <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
-     <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
-     <Track.Thumb><Thumb MinHeight="24" MinWidth="24" Background="{DynamicResource WorkspaceScrollThumb}"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{TemplateBinding Background}" Margin="2" CornerRadius="4"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
-     <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
+     <Track.DecreaseRepeatButton><RepeatButton x:Name="PageDecrease" Style="{x:Null}" Command="ScrollBar.PageUpCommand" Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+     <Track.Thumb><Thumb x:Name="ScrollThumb" Style="{x:Null}" MinHeight="24" MinWidth="0" Background="{DynamicResource WorkspaceScrollThumb}"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{TemplateBinding Background}" Margin="2" CornerRadius="4"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+     <Track.IncreaseRepeatButton><RepeatButton x:Name="PageIncrease" Style="{x:Null}" Command="ScrollBar.PageDownCommand" Focusable="False"><RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>
     </Track>
    </Border>
-   <ControlTemplate.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/></Trigger></ControlTemplate.Triggers>
+   <ControlTemplate.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/><Setter TargetName="PageDecrease" Property="Command" Value="ScrollBar.PageLeftCommand"/><Setter TargetName="PageIncrease" Property="Command" Value="ScrollBar.PageRightCommand"/><Setter TargetName="ScrollThumb" Property="MinHeight" Value="0"/><Setter TargetName="ScrollThumb" Property="MinWidth" Value="24"/></Trigger></ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
   <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Height" Value="12"/><Setter Property="MinHeight" Value="12"/><Setter Property="Width" Value="Auto"/><Setter Property="MinWidth" Value="0"/></Trigger></Style.Triggers>
  </Style>
  <Style x:Key="WorkspaceScroll" TargetType="ScrollViewer">
-  <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="Focusable" Value="False"/>
+  <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="Focusable" Value="False"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollViewer">
    <Grid Background="{TemplateBinding Background}">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -68,6 +66,7 @@ internal sealed partial class WorkspaceWindow
   <Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/>
  </Style>
  <Style TargetType="Button">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/>
   <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}"/>
   <Setter Property="BorderBrush" Value="{DynamicResource WorkspaceLine}"/>
@@ -100,6 +99,7 @@ internal sealed partial class WorkspaceWindow
  <Style x:Key="WorkspaceQuietButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/></Style>
  <Style x:Key="WorkspaceSelectedButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="{DynamicResource WorkspaceSelected}"/><Setter Property="BorderBrush" Value="{DynamicResource WorkspaceAccent}"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
  <Style TargetType="ListBox">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
   <Setter Property="ScrollViewer.CanContentScroll" Value="False"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox">
@@ -109,6 +109,7 @@ internal sealed partial class WorkspaceWindow
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="ListBoxItem">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="8,7"/><Setter Property="Margin" Value="0,1,0,1"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
    <Border x:Name="Chrome" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/></Border>
@@ -121,10 +122,11 @@ internal sealed partial class WorkspaceWindow
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="ComboBox">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Background" Value="{DynamicResource WorkspaceSurface}"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="BorderBrush" Value="{DynamicResource WorkspaceLine}"/><Setter Property="Padding" Value="9,5"/><Setter Property="MinHeight" Value="32"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
    <Grid>
-    <ToggleButton x:Name="DropToggle" Style="{x:Null}" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" Foreground="{TemplateBinding Foreground}">
+    <ToggleButton x:Name="DropToggle" Style="{x:Null}" OverridesDefaultStyle="True" Focusable="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" Foreground="{TemplateBinding Foreground}">
      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="ToggleChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5"><Grid><Path Data="M 0 0 L 4 4 L 8 0" Width="9" Height="5" Stretch="Fill" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/></Grid></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ToggleChrome" Property="Background" Value="{DynamicResource WorkspaceHover}"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="ToggleChrome" Property="BorderBrush" Value="{DynamicResource WorkspaceAccent}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
     </ToggleButton>
     <ContentPresenter IsHitTestVisible="False" TextElement.Foreground="{TemplateBinding Foreground}" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="10,4,30,4"/>
@@ -140,7 +142,19 @@ internal sealed partial class WorkspaceWindow
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <Style TargetType="ContextMenu">
+  <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="Background" Value="{DynamicResource WorkspaceSurface}"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="BorderBrush" Value="{DynamicResource WorkspaceLine}"/><Setter Property="Padding" Value="5"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/></Border></ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style TargetType="MenuItem">
+  <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="Padding" Value="12,7"/><Setter Property="MinWidth" Value="180"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+   <Border x:Name="MenuChrome" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4"><ContentPresenter ContentSource="Header" RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}"/></Border>
+   <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="MenuChrome" Property="Background" Value="{DynamicResource WorkspaceHover}"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="MenuChrome" Property="Opacity" Value=".48"/></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
  <Style TargetType="ComboBoxItem">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="Padding" Value="8,6"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
    <Border x:Name="Chrome" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
@@ -158,12 +172,5 @@ internal sealed partial class WorkspaceWindow
         resources.MergedDictionaries.Add(styles);
         foreach(System.Collections.DictionaryEntry entry in styles)resources[entry.Key]=entry.Value;
     }
-    private void OwnStyle(Control control)
-    {
-        if(Resources[control.GetType()] is Style style)control.Style=style;
-    }
-    private void OwnStyle(FrameworkElement element,object key)
-    {
-        element.SetResourceReference(StyleProperty,key);
-    }
+    private void OwnStyle(FrameworkElement element,object key)=>element.SetResourceReference(StyleProperty,key);
 }

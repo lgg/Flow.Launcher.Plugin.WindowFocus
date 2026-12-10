@@ -154,13 +154,13 @@ internal sealed partial class WorkspaceWindow
     {
         Detach(filter);Detach(windows);Detach(inventoryCount);
         var head=new StackPanel();Label(head,view=="Workspace"?"Windows":view=="Ignored"?"Excluded windows":"Window inventory",17);
-        if(view=="Workspace")Hint(head,"Drag to a zone or select a window.");
+        Hint(head,view=="Workspace"?"Right-click for actions · Drag to a zone":"Right-click a window for quick actions.");
         DockAtTop(head);
         var searchLabel=new TextBlock{Text="Search windows",FontSize=12,Margin=new Thickness(0,4,0,0)};searchLabel.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");DockAtTop(searchLabel);
         filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip="Search by name, app or status";DockAtTop(filter);
         var filters=new StackPanel();DockAtTop(filters);
         if(view is "Workspace" or "Windows")
-            Choice(filters,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted"},inventoryFilter,next=>{inventoryFilter=next;RenderInventory();return Task.CompletedTask;});
+            Choice(filters,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted","Ignored"},inventoryFilter,next=>{inventoryFilter=next;RenderInventory();return Task.CompletedTask;});
         if(view!="Workspace")Choice(filters,"Sort by",new[]{"Name","Application","Monitor","Status"},inventorySort,next=>{inventorySort=next;RenderInventory();return Task.CompletedTask;});
         inventoryCount.Margin=new Thickness(0,5,0,7);inventoryCount.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");DockAtTop(inventoryCount);
         left.Children.Add(windows);
@@ -180,8 +180,10 @@ internal sealed partial class WorkspaceWindow
     {
         if(view=="Ignored")
         {
-            Label(right,"Ignore rules",18);Hint(right,"Rules exclude matching windows from search and layout execution.");
-            RenderRules(right);return;
+            Label(right,"Ignored windows",18);Hint(right,"Select an excluded window to restore it, or manage its rules below.");
+            if(windows.SelectedItem is ListBoxItem{Tag:InventoryRow ignoredRow}&&ignoredRow.Live is not null)
+            {Label(right,ignoredRow.Label,16);Add(right,"Restore window",()=>RestoreOne(ignoredRow),primary:true);}
+            Label(right,"Ignore rules",16);RenderRules(right);return;
         }
         Label(right,"Window details",18);
         if(windows.SelectedItem is not ListBoxItem{Tag:InventoryRow row})
@@ -195,7 +197,12 @@ internal sealed partial class WorkspaceWindow
         Add(right,"Unbind",UnbindSelected,row.Profile?.Binding is not null);
         Add(right,"Delete profile",DeleteProfile,row.Profile is not null);
         Label(right,"Other actions",16);
-        Add(right,"Ignore window",IgnoreSelected,eligible);
+        if(row.Live is { } ignoredLive&&data.Ignored(ignoredLive))Add(right,"Restore window",()=>RestoreOne(row),primary:true);
+        else
+        {
+            Add(right,"Ignore this window",()=>IgnoreOne(row),eligible);
+            Add(right,"Ignore by rule…",IgnoreSelected,eligible);
+        }
         if(view=="Inbox")Add(right,"Approve late window",ApproveLate,row.Live is not null&&WorkspaceService.Suggestions(data).Any(s=>s.Key==row.Live.Key));
         Add(right,"Open layout editor",()=>{Navigate("Workspace");return Task.CompletedTask;});
     }

@@ -111,8 +111,12 @@ internal sealed partial class WorkspaceWindow
         {
             Label(right,"Assigned windows",16);
             var stack=new ListBox{MaxHeight=160,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            OwnStyle(stack,typeof(ListBox));
             foreach(var id in zone.Stack)
-                stack.Items.Add(new ListBoxItem{Content=(id==zone.Active?"Active · ":"")+ProfileLabel(id)+(Available(id)?"":" · unavailable"),Tag=id,ToolTip=ProfileLabel(id)});
+            {
+                var item=new ListBoxItem{Content=(id==zone.Active?"Active · ":"")+ProfileLabel(id)+(Available(id)?"":" · unavailable"),Tag=id,ToolTip=ProfileLabel(id)};
+                OwnStyle(item,typeof(ListBoxItem));stack.Items.Add(item);
+            }
             stack.SelectedIndex=0;
             AutomationProperties.SetName(stack,"Zone stack");right.Children.Add(stack);
             Guid Member()=>stack.SelectedItem is ListBoxItem{Tag:Guid id}?id:throw new InvalidOperationException("Select a stack member.");
@@ -284,18 +288,19 @@ internal sealed partial class WorkspaceWindow
         await worker.RunAsync(()=>service.Export(preset.Id,preset.Revision,dialog.FileName),Token);
         status.Text="Preset exported without live identities or application paths.";
     }
-    private async Task RenameSelected()
+    private Task RenameSelected()=>RenameRow(Row());
+    private async Task RenameRow(InventoryRow row)
     {
-        var row=Row();
         var input=Editor.Edit("Name window",row.Label,new[]{("Alias",row.Profile?.Details.Alias??""),("Group",row.Profile?.Details.Group??"")},dark);
         if(input is null)return;
         if(row.Live is { } live)await worker.RunAsync(()=>service.Name(live,input[0],input[1]),Token);
         else if(row.Profile is { } profile)await worker.RunAsync(()=>service.RenameProfile(profile.Id,input[0],input[1]),Token);
         changed();await Refresh();
     }
-    private async Task FocusSelected()
+    private Task FocusSelected()=>FocusRow(Row());
+    private async Task FocusRow(InventoryRow row)
     {
-        var live=Row().Live??throw new InvalidOperationException("Window is unavailable.");
+        var live=row.Live??throw new InvalidOperationException("Window is unavailable.");
         await worker.RunAsync(()=>service.Focus(live),Token);changed();
     }
     private async Task AssignSelected()
@@ -403,9 +408,10 @@ internal sealed partial class WorkspaceWindow
         if(!DialogTheme.Message("Delete durable profile","Delete "+ProfileLabel(profile)+" and remove its references from every preset? The real window is not closed.",dark,true))return;
         await worker.RunAsync(()=>service.DeleteProfile(profile.Id),Token);changed();await Refresh();
     }
-    private async Task IgnoreSelected()
+    private async Task IgnoreSelected()=>await IgnoreByRule(Row());
+    private async Task IgnoreByRule(InventoryRow row)
     {
-        var live=Row().Live??throw new InvalidOperationException("Select a live window.");
+        var live=row.Live??throw new InvalidOperationException("Select a live window.");
         var kinds=Enum.GetValues<IgnoreKind>();
         int index=Pick("Ignore window","Choose rule scope. All matching windows will be excluded from normal search and layout execution.",kinds.Select(k=>k.ToString()).ToArray());
         if(index<0)return;
@@ -420,6 +426,28 @@ internal sealed partial class WorkspaceWindow
         int count=kind==IgnoreKind.LiveWindow?1:data.Windows.Count(w=>WorkspaceMatching.IsIgnored(new[]{new IgnoreRule(Guid.Empty,kind,value)},w.Key,w.Path??w.App,w.WindowClass,w.Title));
         if(!DialogTheme.Message("Confirm ignore rule",$"{kind} · {value}\nMatches {count} currently discovered window(s). Existing preset references remain.",dark,true))return;
         await worker.RunAsync(()=>service.Ignore(live,kind,pattern),Token);changed();await Refresh();
+    }
+    private async Task IgnoreOne(InventoryRow row)
+    {
+        var live=row.Live??throw new InvalidOperationException("Select a live window.");
+        await worker.RunAsync(()=>service.Ignore(live,IgnoreKind.LiveWindow),Token);
+        changed();await Refresh();
+        if(!closed)status.Text="Window ignored. Restore it from the Ignored section.";
+    }
+    private async Task RestoreOne(InventoryRow row)
+    {
+        var live=row.Live??throw new InvalidOperationException("Select an ignored live window.");
+        var rules=data.MatchingRules(live);
+        if(rules.Count==0)throw new InvalidOperationException("No matching ignore rules. Refresh.");
+        if(rules.Any(r=>r.Kind!=IgnoreKind.LiveWindow))
+        {
+            string detail="This window is excluded by a broader rule. Restoring it removes the following matching rules and may also restore other windows:\n"+
+                string.Join("\n",rules.Select(r=>r.Kind+" · "+r.Pattern));
+            if(!DialogTheme.Message("Restore ignored window",detail,dark,true))return;
+        }
+        await worker.RunAsync(()=>service.RestoreIgnored(live,rules.Select(r=>r.Id).ToArray()),Token);
+        changed();await Refresh();
+        if(!closed)status.Text="Window restored to the normal inventory.";
     }
     private async Task ApproveLate()
     {

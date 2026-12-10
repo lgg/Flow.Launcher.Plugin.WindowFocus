@@ -29,6 +29,7 @@ internal sealed class WorkspaceInventory
             .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
     }
     public bool Ignored(OpenWindow w)=>ignored.Contains(w.Key);
+    public IReadOnlyList<IgnoreRule> MatchingRules(OpenWindow w)=>State.IgnoreRules.Where(r=>r.Enabled&&WorkspaceMatching.IsIgnored(new[]{r},w.Key,w.Path??w.App,w.WindowClass,w.Title)).ToArray();
     public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:byBinding.GetValueOrDefault(w.Key.RecordKey);
     public DurableProfile? Profile(Guid id)=>byId.GetValueOrDefault(id);
     public bool Ignored(DurableProfile p)=>p.Binding is { } binding&&ignoredBindings.Contains(binding);
@@ -204,6 +205,21 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         };
         var rule=new IgnoreRule(Guid.NewGuid(),kind,value);
         profiles.EditWorkspace(state=>state.IgnoreRules.Add(rule));
+    }
+    public void RestoreIgnored(OpenWindow candidate,IReadOnlyList<Guid> expectedRules)
+    {
+        var data=Read();
+        var live=data.Windows.FirstOrDefault(w=>w.Key.SameWindow(candidate.Key)&&
+            (candidate.Key.Marker==0?w.Title==candidate.Title:w.Key.Marker==candidate.Key.Marker));
+        if(live is null)throw new InvalidOperationException("The selected window changed. Refresh.");
+        var rules=data.MatchingRules(live);
+        if(rules.Count==0||!rules.Select(r=>r.Id).ToHashSet().SetEquals(expectedRules))
+            throw new InvalidOperationException("The matching ignore rules changed. Refresh and review them.");
+        profiles.EditWorkspace(state=>{
+            if(rules.Any(rule=>!state.IgnoreRules.Contains(rule)))
+                throw new InvalidOperationException("The ignore rules changed. Refresh.");
+            state.IgnoreRules.RemoveAll(r=>expectedRules.Contains(r.Id));
+        });
     }
     public void SetRule(IgnoreRule rule)=>profiles.EditWorkspace(state=>{
         int index=state.IgnoreRules.FindIndex(r=>r.Id==rule.Id);

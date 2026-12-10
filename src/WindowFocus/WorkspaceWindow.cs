@@ -67,7 +67,10 @@ internal sealed partial class WorkspaceWindow : Window
             if(Math.Abs(point.X-dragStart.X)<SystemParameters.MinimumHorizontalDragDistance&&Math.Abs(point.Y-dragStart.Y)<SystemParameters.MinimumVerticalDragDistance)return;
             DragDrop.DoDragDrop(windows,new DataObject("WindowFocus.Inventory",row),DragDropEffects.Move);
         };
-        windows.MouseDoubleClick+=async (_,_)=>{if(windows.SelectedItem is ListBoxItem)await Safe(RenameSelected);};
+        windows.MouseDoubleClick+=async (_,e)=>{
+            if(ItemsControl.ContainerFromElement(windows,e.OriginalSource as DependencyObject) is ListBoxItem{Tag:InventoryRow row}&&CanRename(row))
+                await Safe(()=>RenameRow(row));
+        };
         filter.TextChanged+=(_,_)=>RenderInventory();
         AutomationProperties.SetName(filter,"Filter windows");AutomationProperties.SetName(windows,"Window inventory");
         mapScroll.PreviewMouseDown+=(_,e)=>{
@@ -229,7 +232,7 @@ internal sealed partial class WorkspaceWindow : Window
             rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
         }
         if(inventoryFilter is "All" or "Unavailable" or "Needs matching" or "Inbox")
-            foreach(var p in data.State.Profiles.Where(p=>!data.Visible(p)&&(inventoryFilter!="Inbox"||!data.Ignored(p))))
+            foreach(var p in data.State.Profiles.Where(p=>!data.Visible(p)&&!data.Ignored(p)))
             {
                 var count=matches.GetValueOrDefault(p.Id)?.Candidates.Count??0;
                 if(inventoryFilter=="Needs matching"&&count==0)continue;
@@ -239,16 +242,51 @@ internal sealed partial class WorkspaceWindow : Window
         {
             var stack=new StackPanel();
             stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold,FontSize=13});
+            if(row.Profile is {Details.Group.Length:>0} grouped)
+            {
+                var group=new TextBlock{Text=grouped.Details.Group,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,2,0,0)};
+                group.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceAccent");stack.Children.Add(group);
+            }
             var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted?" · Restricted":row.Profile is null?" · Unnamed":AssignedHere(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
             var meta=new TextBlock{Text=summary,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Margin=new Thickness(0,3,0,0)};
             meta.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");stack.Children.Add(meta);
-            var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status,HorizontalContentAlignment=HorizontalAlignment.Stretch};windows.Items.Add(item);
+            var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            OwnStyle(item,typeof(ListBoxItem));
+            item.PreviewMouseRightButtonDown+=(_,_)=>{item.IsSelected=true;item.Focus();};
+            item.ContextMenu=WindowMenu(row);
+            windows.Items.Add(item);
             if(old?.Live is { } oldLive&&row.Live is { } rowLive&&rowLive.Key.SameWindow(oldLive.Key)&&(oldLive.Key.Marker==0||rowLive.Key.Marker==oldLive.Key.Marker)||old?.Live is null&&old?.Profile is { } oldProfile&&row.Profile?.Id==oldProfile.Id)windows.SelectedItem=item;
         }
         inventoryCount.Text=$"{windows.Items.Count} results"+(windows.Items.Count==0?" · No matches":"");
         AutomationProperties.SetName(windows,$"Window inventory, {windows.Items.Count} results");
         renderingInventory=false;
         if(view!="Presets")RenderProperties();
+    }
+    private bool CanAct(InventoryRow row)=>row.Live is { } live&&!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0;
+    private bool CanRename(InventoryRow row)=>CanAct(row)||row.Live is null&&row.Profile is not null;
+    private ContextMenu WindowMenu(InventoryRow row)
+    {
+        var menu=new ContextMenu{Style=(Style)Resources[typeof(ContextMenu)]};
+        foreach(var key in new[]{"WorkspaceSurface","WorkspaceLine","WorkspaceText","WorkspaceHover","WorkspaceAccent","WorkspaceSelected"})
+            menu.Resources[key]=Resources[key];
+        void Item(string title,Func<Task> action,bool enabled=true)
+        {
+            var item=new MenuItem{Header=title,Style=(Style)Resources[typeof(MenuItem)],IsEnabled=enabled};
+            AutomationProperties.SetName(item,title);
+            item.Click+=async (_,_)=>await Safe(action);menu.Items.Add(item);
+        }
+        if(row.Live is { } ignoredLive&&data.Ignored(ignoredLive))
+            Item("Restore window",()=>RestoreOne(row));
+        else
+        {
+            Item("Rename",()=>RenameRow(row),CanRename(row));
+            Item("Focus window",()=>FocusRow(row),CanAct(row)&&row.Live?.CurrentDesktop==true);
+            Item("Ignore this window",()=>IgnoreOne(row),CanAct(row));
+            Item("Ignore by rule…",()=>IgnoreByRule(row),CanAct(row));
+            if(view=="Workspace"&&Current is not null&&!showLive&&zoneId is { } destination)
+                Item("Assign to selected zone",()=>Assign(row,destination),CanAct(row)||row.Live is null&&row.Profile is not null);
+        }
+        return menu;
     }
     private bool AssignedHere(Guid id)=>view=="Workspace"?Current?.Layouts.Any(m=>m.Zones.Any(z=>z.Stack.Contains(id)))==true:data.Assigned(id);
     private InventoryRow Row()=>windows.SelectedItem is ListBoxItem {Tag:InventoryRow row}?row:throw new InvalidOperationException("Select a window or profile first.");

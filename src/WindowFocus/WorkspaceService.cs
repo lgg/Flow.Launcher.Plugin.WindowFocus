@@ -267,7 +267,8 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         profiles.EditWorkspace(state=>{
             if(!began){ClearActive(state);state.Undo=null;}
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
-            state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
+            var attempted=report.Results.Where(r=>r.Status is "Applied" or "Failed").Select(r=>r.ProfileId).ToHashSet();
+            state.LateHandled=plan.Placements.Where(p=>attempted.Contains(p.ProfileId)).Select(p=>p.Key.RecordKey).Distinct().ToList();
             state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Select(z=>(Zone:z,Active:z.Stack.Where(applied.Contains).OrderBy(profileId=>profileId==(preset.Focus is { } focusId&&z.Stack.Contains(focusId)?focusId:z.Active)).LastOrDefault())).Where(x=>x.Active!=Guid.Empty).ToDictionary(x=>x.Zone.Id,x=>x.Active);
         });
         return report;
@@ -313,6 +314,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
         adapter.VerifyZoneMember(selected,allowMinimized:true);
         adapter.Raise(selected.Key,peers.Where(w=>w.Key!=selected.Key).Select(w=>w.Key).ToArray());
+        adapter.VerifyZoneMember(selected);
         profiles.EditWorkspace(s=>s.SessionStacks[zone.Id]=next);
         return next;
     }

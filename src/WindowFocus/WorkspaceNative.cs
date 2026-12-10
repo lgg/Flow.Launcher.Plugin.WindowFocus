@@ -189,6 +189,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     {
         var h=Require(key);
         var verified=(peers??Array.Empty<Identity>()).Where(WindowIdentity.IsAlive).ToArray();
+        var byHandle=verified.ToLookup(p=>p.Handle);
         foreach(var peer in verified)RequireStackBand(key,peer);
         if(restoreMinimized&&Native.IsIconic(h))Show(key,4,()=>!Native.IsIconic(h));
         Require(key);
@@ -197,13 +198,12 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Native.Require(Native.SetWindowPos(h,0,0,0,0,0,Native.NoActivate|Native.NoOwnerZOrder|Native.AsyncPosition|3),"Unable to raise stack member.");
         Wait(key,()=>{
             if(((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=top)return false;
-            var handles=verified.Where(WindowIdentity.IsAlive).Select(p=>p.Handle).ToHashSet();
             var cursor=h;
             for(int i=0;i<10000;i++)
             {
                 cursor=Native.GetWindow(cursor,3);
                 if(cursor==0)return true;
-                if(peers is null?((Native.GetWindowLongPtr(cursor,-20).ToInt64()&8)!=0)==top:handles.Contains(cursor))return false;
+                if(peers is null?((Native.GetWindowLongPtr(cursor,-20).ToInt64()&8)!=0)==top:byHandle[cursor].Any(WindowIdentity.IsAlive))return false;
             }
             return false;
         },"Stack order could not be verified.");

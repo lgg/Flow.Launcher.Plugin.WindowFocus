@@ -49,6 +49,22 @@ internal static class WorkspacePlanTests
         var placedWindows=windows.Select(w=>w.Key==second?w with{Bounds=work}:w).ToArray();
         assert(WorkspacePlanner.PlacedPeers(state,plan,target,placedWindows).Single().ProfileId==b.Id,"Late placement uses only verified colocated members");
         assert(WorkspacePlanner.PlacedPeers(state,plan,target,placedWindows.Select(w=>w.Key==second?w with{Minimized=true}:w).ToArray()).Count==0,"Minimized member cannot serve as a late placement anchor");
+        var sameZone=windows.Select(w=>w with{Bounds=work}).ToArray();
+        assert(WorkspacePlanner.PlacedMembers(state,plan,zone.Id,sameZone,true).Single().ProfileId==b.Id,"Stack navigation excludes unapproved members even when already colocated");
+        state.LateHandled.Add(first.RecordKey);
+        assert(WorkspacePlanner.PlacedMembers(state,plan,zone.Id,sameZone,true).Count==2,"Both placed stack members are eligible");
+        assert(WorkspacePlanner.PlacedMembers(state,plan,zone.Id,sameZone.Select(w=>w.Key==first?w with{Bounds=bounds}:w).ToArray(),true).Count==1,"Displaced member is excluded from stack navigation");
+        assert(WorkspacePlanner.PlacedMembers(state,plan,zone.Id,sameZone.Select(w=>w.Key==first?w with{Minimized=true}:w).ToArray(),true).Count==2,"Minimized member with matching normal bounds remains eligible for explicit switching");
+        state.LateHandled.Remove(first.RecordKey);
+        var batch=new LateBatch();
+        var requests=Enumerable.Range(0,6).Select(i=>fresh with{ProfileId=Guid.NewGuid()}).ToArray();
+        foreach(var request in requests.Take(4))batch.Block(request);
+        assert(batch.Eligible(requests).SequenceEqual(requests.Skip(4)),"Failed first batch cannot starve independent late windows");
+        assert(batch.Eligible(requests).Count==2,"Failed automatic requests do not retry endlessly on the same event state");
+        batch.Eligible(requests.Skip(4).ToArray());
+        assert(batch.Eligible(requests).Count==6,"A request which disappears and returns becomes eligible again");
+        batch.Block(fresh);batch.Reset();
+        assert(batch.Eligible(new[]{fresh}).Count==1,"A new session clears automatic retry suppression");
         state.Draft=new(automatic,1);
         assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Editing pauses late placement");
         state.Draft=null;state.LatePaused=true;
@@ -80,6 +96,9 @@ internal static class WorkspacePlanTests
         var one=new LayoutPlan(new[]{plan.Placements[0]},Array.Empty<LayoutNotice>());
         var lastResult=WorkspaceExecution.Apply(one,lastMove,s=>saved=s.ToList(),lastCancel.Token,_=>{finished=true;return null;});
         assert(lastResult.Canceled&&!finished&&saved.Count==1,"Cancellation during final move skips focus and preserves undo");
+        using var focusCancel=new CancellationTokenSource();
+        var focusCanceled=WorkspaceExecution.Apply(one,new Fake(bounds,third),s=>saved=s.ToList(),focusCancel.Token,_=>{focusCancel.Cancel();return null;});
+        assert(focusCanceled.Canceled&&saved.Count==1,"Cancellation during focus is reported with undo retained");
         var focusAdapter=new Fake(bounds,third);
         var focusResult=WorkspaceExecution.Apply(one,focusAdapter,s=>saved=s.ToList(),CancellationToken.None,
             _=>new PlacementResult(one.Placements[0].ProfileId,"Failed","Focus refused"));

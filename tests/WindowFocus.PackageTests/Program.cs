@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Runtime.Loader;
 using Flow.Launcher.Plugin;
 
@@ -393,7 +394,13 @@ public static class Program
                 using(var json=JsonDocument.Parse(File.ReadAllText(portable)))
                     Assert(json.RootElement.GetProperty("Profiles").EnumerateArray().All(p=>p.GetProperty("Binding").ValueKind==JsonValueKind.Null&&p.GetProperty("Application").ValueKind==JsonValueKind.Null),"Portable preset excludes live identifiers and executable paths");
                 var geometryBefore=Position(hwnd);var geometrySecond=Position(secondHwnd);
+                int profileCount=Items(Call("State")!,"Profiles").Count();
+                var portableJson=JsonNode.Parse(File.ReadAllText(portable))!.AsObject();
+                var extraProfile=Guid.NewGuid();
+                portableJson["Profiles"]!.AsArray().Add(new JsonObject{["Id"]=extraProfile.ToString(),["Details"]=new JsonObject{["Alias"]="Unassigned import",["Group"]="",["Favorite"]=false}});
+                File.WriteAllText(portable,portableJson.ToJsonString());
                 var imported=Call("Import",portable)!;
+                Assert(Items(Call("State")!,"Profiles").Count()==profileCount,"Portable import cannot create unrelated unassigned profiles");
                 Assert(Position(hwnd)==geometryBefore&&Position(secondHwnd)==geometrySecond,"Import is draft-only and does not move windows");
                 var firstProfile=(Guid)Call("Name",FindLive(hwnd),"Stack fixture","Test")!;
                 var zone=Items(imported,"Layouts").SelectMany(m=>Items(m,"Zones")).Single(z=>Items(z,"Stack").Cast<Guid>().Contains(profileId));
@@ -434,6 +441,7 @@ public static class Program
                 Call("Draft",latePreset,stackRevision,null);
                 var lateSaved=Call("Save",Property(Call("State")!,"Draft"))!;
                 long lateRevision=(long)Property(lateSaved,"Revision");
+                Assert(Property(Call("State")!,"ActivePreset") is null&&Items(Call("State")!,"LateHandled").Count()==0,"Saving an active preset invalidates its old applied session");
                 string secondBinding=(string)Property(Property(FindLive(secondHwnd),"Key"),"RecordKey");
                 Guid RuleForSecond()=> (Guid)Property(Items(Call("State")!,"IgnoreRules").Single(rule=>(string)Property(rule,"Pattern")==secondBinding),"Id");
                 foreach(var otherRule in Items(Call("State")!,"IgnoreRules").Where(rule=>(string)Property(rule,"Pattern")!=secondBinding).ToArray())
@@ -461,7 +469,19 @@ public static class Program
                 var reboundLate=PendingLate();
                 Assert(!Equals(reboundLate,freshLate),"Rebinding the real HWND requires fresh late approval instead of inheriting old processing");
                 var reboundRect=Position(secondHwnd);
+                bool pendingStackRejected=false;
+                try{Call("Stack",1,null,(Guid?)zoneId);}
+                catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){pendingStackRejected=true;}
+                Assert(pendingStackRejected&&Above(hwnd,secondHwnd)&&Position(secondHwnd)==reboundRect,"Stack navigation cannot bypass pending late confirmation on colocated real HWND");
                 Assert((bool)Property(Call("ApplyLate",reboundLate,true)!,"Complete")&&Position(secondHwnd)==reboundRect,"Fresh rebind approval preserves already matching real geometry");
+                Call("Stack",1,null,(Guid?)zoneId);
+                Assert(Above(secondHwnd,hwnd),"Stack navigation resumes after explicit approval");
+                Assert(SetWindowPos(secondHwnd,0,reboundRect.Left+36,reboundRect.Top+24,0,0,0x15),"Displace already approved stack fixture");
+                PumpUntil(()=>Position(secondHwnd)!=reboundRect,"Displaced approved fixture leaves zone");
+                bool displacedStackRejected=false;
+                try{Call("Stack",-1,null,(Guid?)zoneId);}
+                catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){displacedStackRejected=true;}
+                Assert(displacedStackRejected,"Stack navigation refuses to raise an approved but displaced window");
 
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

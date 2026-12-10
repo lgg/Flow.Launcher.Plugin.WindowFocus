@@ -333,6 +333,7 @@ internal sealed partial class WorkspaceWindow
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
         if(row.Live is { } live&&(data.Ignored(live)||live.Restricted||live.Key.Started<=0)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
         string mode=zoneId==destination?dropMode:"Stack";
+        if(zoneId!=destination)dropMode="Stack";
         if(row.Profile is null&&zone.Stack.Count>0&&mode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
         Guid? profileId=row.Profile?.Id;
         if(profileId is { } existing&&zone.Stack.Contains(existing)){await Edit(preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==destination?z with{Active=existing}:z).ToList()}).ToList()});return;}

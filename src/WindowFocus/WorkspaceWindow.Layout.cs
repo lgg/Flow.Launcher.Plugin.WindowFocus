@@ -91,26 +91,27 @@ internal sealed partial class WorkspaceWindow
         Label(copy,titles.Item1,20);Hint(copy,titles.Item2);
         if(view=="Workspace")
         {
-            Add(commands,"New",NewPreset);Add(commands,"Capture",Capture);
-            if(draft is not null){Add(commands,"Save preset",Save,primary:true);Add(commands,"Discard",Discard);}
-            else Add(commands,"Apply layout",Apply,selected is not null,primary:true);
-            Add(commands,"Undo Apply",UndoApply,WorkspaceRecovery.Current(data.State.Undo,DateTimeOffset.UtcNow) is not null);
-            var chooser=new StackPanel{Margin=new Thickness(0,0,0,7)};pageHeader.Children.Add(chooser);
+            if(Current is null){Add(commands,"New",NewPreset,primary:true);Add(commands,"Capture",Capture);}
+            else if(draft is not null){Add(commands,"Save preset",Save,primary:true);Add(commands,"Discard",Discard);}
+            else Add(commands,"Apply layout",Apply,primary:true);
+            if(WorkspaceRecovery.Current(data.State.Undo,DateTimeOffset.UtcNow) is not null)Add(commands,"Undo Apply",UndoApply);
+            var chooser=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,7)};pageHeader.Children.Add(chooser);
             var options=LayoutOptions();
             if(options.Count>0)
             {
+                var caption=new TextBlock{Text="Layout",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};caption.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");chooser.Children.Add(caption);
                 var pick=new ComboBox{ItemsSource=options,DisplayMemberPath="Name",SelectedItem=options.FirstOrDefault(p=>p.Id==Current?.Id),MinWidth=220,MaxWidth=420,HorizontalAlignment=HorizontalAlignment.Left,MinHeight=32};
                 AutomationProperties.SetName(pick,"Current layout");
                 pick.SelectionChanged+=async (_,_)=>{if(pick.SelectedItem is WorkspacePreset p&&p.Id!=Current?.Id)await Safe(()=>Select(p));};
                 chooser.Children.Add(pick);
             }
-            else Hint(chooser,"No layouts yet. Start with New or capture your current named windows.");
+            else Hint(chooser,"No layouts yet. Start with New or Capture.");
             var toolRow=Actions(mapTools);
             bool live=showLive||Current is null;
             Add(toolRow,"Layout",()=>{showLive=false;Render();return Task.CompletedTask;},Current is not null,!live);
             Add(toolRow,"Live",()=>{showLive=true;Render();return Task.CompletedTask;},true,live);
             var minus=Add(toolRow,"−",()=>{zoom=Math.Max(.3,zoom/1.2);RenderMap();return Task.CompletedTask;});AutomationProperties.SetName(minus,"Zoom out");
-            Add(toolRow,"Fit",()=>{zoom=1;RenderMap();return Task.CompletedTask;});
+            Add(toolRow,"Fit",()=>{zoom=1;RenderMap();mapScroll.ScrollToHorizontalOffset(0);mapScroll.ScrollToVerticalOffset(0);return Task.CompletedTask;});
             var plus=Add(toolRow,"+",()=>{zoom=Math.Min(5,zoom*1.2);RenderMap();return Task.CompletedTask;});AutomationProperties.SetName(plus,"Zoom in");
             Hint(mapTools,live?"Live positions · read-only":"Select a display or zone. Drag a window onto a zone to assign it.");
         }

@@ -236,7 +236,7 @@ internal sealed partial class WorkspaceWindow : Window
             var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status,HorizontalContentAlignment=HorizontalAlignment.Stretch};windows.Items.Add(item);
             if(old?.Live is { } oldLive&&row.Live is { } rowLive&&rowLive.Key.SameWindow(oldLive.Key)&&(oldLive.Key.Marker==0||rowLive.Key.Marker==oldLive.Key.Marker)||old?.Live is null&&old?.Profile is { } oldProfile&&row.Profile?.Id==oldProfile.Id)windows.SelectedItem=item;
         }
-        inventoryCount.Text=$"{windows.Items.Count} windows"+(windows.Items.Count==0?" · No matches":"");
+        inventoryCount.Text=$"{windows.Items.Count} results"+(windows.Items.Count==0?" · No matches":"");
         AutomationProperties.SetName(windows,$"Window inventory, {windows.Items.Count} results");
         renderingInventory=false;
         if(view!="Presets")RenderProperties();

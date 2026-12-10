@@ -93,7 +93,7 @@ jobs:
         with:
           name: workspace-ui-previews
           path: artifacts/ui-previews/*.png
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
       - name: Record validated source tree and artifact
         shell: pwsh

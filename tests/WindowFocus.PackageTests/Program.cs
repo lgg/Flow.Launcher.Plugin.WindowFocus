@@ -299,7 +299,7 @@ public static class Program
                 var editor=Workspace();
                 static Button? VisibleButton(Window w,string text)=>Descendants(w).OfType<Button>().FirstOrDefault(b=>b.IsVisible&&Equals(b.Content,text));
                 static bool MapVisible(Window w)=>Descendants(w).OfType<ScrollViewer>().Any(v=>v.IsVisible&&AutomationProperties.GetName(v)=="Monitor map");
-                Assert(MapVisible(editor)&&VisibleButton(editor,"Advanced settings") is null&&VisibleButton(editor,"Apply layout") is {IsEnabled:false},"Empty workspace shows the map and onboarding without advanced or enabled Apply controls");
+                Assert(MapVisible(editor)&&VisibleButton(editor,"Advanced settings") is null&&VisibleButton(editor,"Apply layout") is null&&VisibleButton(editor,"New") is {IsEnabled:true},"Empty workspace shows onboarding and creation actions without irrelevant controls");
                 CaptureWorkspacePreview(editor,"01-start-dark");
                 foreach(var view in new[]{"windows","inbox","unnamed","ignored"})
                 {
@@ -343,7 +343,17 @@ public static class Program
                 editor=Workspace();
                 Assert(MapVisible(editor)&&VisibleButton(editor,"Save preset") is {IsEnabled:true}&&VisibleButton(editor,"Apply layout") is null,"Draft offers Save instead of unsafe Apply");
                 Assert(VisibleButton(editor,"Advanced settings") is not null&&!Descendants(editor).OfType<ComboBox>().Any(c=>c.IsVisible&&AutomationProperties.GetName(c)=="Outside windows"),"Advanced layout settings are collapsed by default");
+                var monitorCanvas=(Canvas)Descendants(editor).OfType<ScrollViewer>().Single(v=>v.IsVisible&&AutomationProperties.GetName(v)=="Monitor map").Content;
+                var displayCards=monitorCanvas.Children.OfType<Border>().Select(b=>b.Child).OfType<Canvas>().ToArray();
+                Assert(displayCards.Length>0&&displayCards.All(card=>{
+                    var header=card.Children.OfType<TextBlock>().First();
+                    return card.Children.OfType<Grid>().All(zone=>Canvas.GetTop(zone)>=header.Height);
+                }),"Display headers occupy their own row above all editable zones");
+                var zoneButton=Descendants(editor).OfType<Button>().First(b=>b.IsVisible&&AutomationProperties.GetName(b).StartsWith("Zone ",StringComparison.Ordinal));
+                zoneButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));editor.UpdateLayout();
+                Assert(VisibleButton(editor,"Assign selected window") is not null&&VisibleButton(editor,"Zone geometry") is not null&&VisibleButton(editor,"Coordinates / size (%)") is null,"Selecting a zone exposes assignment and keeps advanced geometry collapsed");
                 CaptureWorkspacePreview(editor,"05-editor-draft-dark");
+                Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Map selection and browsing do not move real windows");
                 var savePreset=Descendants(editor).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));
                 savePreset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 PumpUntil(()=>!HasDraft()&&VisibleButton(editor,"Apply layout") is {IsEnabled:true},"Save finishes and makes Apply the primary action");

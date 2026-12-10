@@ -339,7 +339,8 @@ public static class Program
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Capture and browsing never move real windows");
                 editor.Close();
                 Assert(Execute(RunQuery("workspace").Single())&& !ReferenceEquals(editor,Workspace()),"Closed editor reopens with a fresh instance");
-                Assert(HasDraft()&&Descendants(Workspace()).OfType<TextBlock>().Any(x=>x.Text.Contains("Package fixture layout")),"Persisted draft is restored in the editor");
+                var restoredPicker=Descendants(Workspace()).OfType<ComboBox>().Single(x=>x.IsVisible&&AutomationProperties.GetName(x)=="Current layout");
+                Assert(HasDraft()&&restoredPicker.SelectedItem is { } restored&&Equals(restored.GetType().GetProperty("Name")?.GetValue(restored),"Package fixture layout"),"Persisted draft is restored and selected in the editor");
                 editor=Workspace();
                 Assert(MapVisible(editor)&&VisibleButton(editor,"Save preset") is {IsEnabled:true}&&VisibleButton(editor,"Apply layout") is null,"Draft offers Save instead of unsafe Apply");
                 Assert(VisibleButton(editor,"Advanced settings") is not null&&!Descendants(editor).OfType<ComboBox>().Any(c=>c.IsVisible&&AutomationProperties.GetName(c)=="Outside windows"),"Advanced layout settings are collapsed by default");

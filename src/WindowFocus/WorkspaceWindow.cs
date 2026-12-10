@@ -310,7 +310,7 @@ internal sealed partial class WorkspaceWindow : Window
             bool offline=!data.Displays.Any(d=>d.Id==display.Id);
             var border=new Border{Width=display.Bounds.Width*scale,Height=display.Bounds.Height*scale,BorderThickness=new Thickness(2),BorderBrush=Outline(monitorId==display.Id),Background=Fill(false),AllowDrop=true};
             Canvas.SetLeft(border,x);Canvas.SetTop(border,y);
-            border.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;RenderProperties();e.Handled=true;};
+            border.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;RenderMap();RenderProperties();e.Handled=true;};
             border.Drop+=async (_,e)=>{if(!showLive&&e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>DropOnMonitor(display,row));}};
             canvas.Children.Add(border);
             var label=new TextBlock{Text=$"{display.Name} · {display.Bounds.Width}×{display.Bounds.Height}"+(offline?" · offline":""),FontWeight=FontWeights.SemiBold,IsHitTestVisible=false,FontSize=11};
@@ -372,10 +372,5 @@ internal sealed partial class WorkspaceWindow : Window
         };
         panel.Children.Add(thumb);
     }
-    private static NormalRect Snap(NormalRect rect,MonitorLayout layout)
-    {
-        double x=Math.Round(rect.X*layout.Columns)/layout.Columns,y=Math.Round(rect.Y*layout.Rows)/layout.Rows;
-        double right=Math.Round((rect.X+rect.Width)*layout.Columns)/layout.Columns,bottom=Math.Round((rect.Y+rect.Height)*layout.Rows)/layout.Rows;
-        return right<=x||bottom<=y?rect:new(x,y,right-x,bottom-y);
-    }
+    private static NormalRect Snap(NormalRect rect,MonitorLayout layout)=>WorkspaceGeometry.Snap(rect,layout);
 }

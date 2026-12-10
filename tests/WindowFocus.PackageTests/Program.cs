@@ -416,6 +416,18 @@ public static class Program
                 Call("Stack",1,null,(Guid?)zoneId);
                 Assert(Above(secondHwnd,hwnd),"Stack navigation raises selected member without moving either rectangle");
                 Assert(Position(hwnd)==firstRect&&Position(secondHwnd)==secondRect,"Stack navigation leaves real geometry unchanged");
+                Call("Stack",1,Property(FindLive(hwnd),"Key"),null);
+                Assert(Above(hwnd,secondHwnd),"Repeated Flow stack navigation advances from the actual front member");
+                Assert(SetWindowPos(secondHwnd,0,0,0,0,0,0x13),"Fixture changes stack z-order without moving");
+                Assert(Above(secondHwnd,hwnd),"External z-order change is visible");
+                Call("Stack",1,Property(FindLive(hwnd),"Key"),null);
+                Assert(Above(hwnd,secondHwnd),"Stack navigation follows external z-order changes rather than stale session selection");
+                Call("Ignore",FindLive(secondHwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
+                Call("Ignore",FindLive(hwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
+                var skippedApply=Call("Apply",stackPresetId,stackRevision,CancellationToken.None)!;
+                Assert(!(bool)Property(skippedApply,"Complete")&&!Items(skippedApply,"Results").Any(x=>(string)Property(x,"Status")=="Applied"),"Apply with all members ignored reports skipped placements");
+                Assert(Property(Call("State")!,"Undo") is null,"New skipped Apply cannot retain a previous layout's Undo");
+
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();
                 Assert(!context.Assemblies.Any(a=>a.GetName().Name=="VirtualDesktop"),"Naming never initializes the private desktop library");

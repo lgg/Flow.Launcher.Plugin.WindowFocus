@@ -23,11 +23,12 @@ internal sealed partial class WorkspaceService
         var target=plan.Placements.Single(p=>p.ProfileId==suggestion.ProfileId&&p.Key==suggestion.Key&&p.ZoneId==suggestion.ZoneId);
         var zone=preset.Layouts.SelectMany(m=>m.Zones).Single(z=>z.Id==suggestion.ZoneId);
         var active=state.SessionStacks.GetValueOrDefault(zone.Id,zone.Active??suggestion.ProfileId);
-        var activeWindow=plan.Placements.FirstOrDefault(p=>p.ProfileId==active&&p.ZoneId==zone.Id);
+        var activeWindow=plan.Placements.FirstOrDefault(p=>p.ProfileId==active&&p.ZoneId==zone.Id&&state.LateHandled.Contains(p.Key.RecordKey));
+        activeWindow??=plan.Placements.LastOrDefault(p=>p.ZoneId==zone.Id&&state.LateHandled.Contains(p.Key.RecordKey));
         var native=new WorkspaceNative(desktops,profiles,data.Displays);
-        var peers=plan.Placements.Where(p=>p.ZoneId==zone.Id&&p.Key!=target.Key).Select(p=>p.Key).ToArray();
-        var adapter=new LateAdapter(native,activeWindow?.Key,active==suggestion.ProfileId,peers);
-        var previous=state.Undo is { } undo&&DateTimeOffset.UtcNow-undo.Created<TimeSpan.FromHours(24)?undo:null;
+        var adapter=new LateAdapter(native,activeWindow?.Key);
+        var now=DateTimeOffset.UtcNow;
+        var previous=state.Undo is { } undo&&undo.Created<=now&&now-undo.Created<TimeSpan.FromHours(24)?undo:null;
         var original=previous?.Windows??new List<PlacementSnapshot>();
         var created=previous?.Created??DateTimeOffset.UtcNow;
         profiles.EditWorkspace(s=>{
@@ -43,10 +44,13 @@ internal sealed partial class WorkspaceService
             profiles.EditWorkspace(s=>s.Undo=merged.Count==0?null:new(created,merged));
         }
         var report=WorkspaceExecution.Apply(new(new[]{target with{Raise=false}},Array.Empty<LayoutNotice>()),adapter,Persist,CancellationToken.None);
-        if(!report.Complete)profiles.EditWorkspace(s=>s.Partial=true);
+        profiles.EditWorkspace(s=>{
+            if(!report.Complete)s.Partial=true;
+            else s.SessionStacks[zone.Id]=activeWindow?.ProfileId??suggestion.ProfileId;
+        });
         return report;
     }
-    private sealed class LateAdapter(WorkspaceNative native,Identity? active,bool targetActive,IReadOnlyList<Identity> peers):IWorkspacePlacement
+    private sealed class LateAdapter(WorkspaceNative native,Identity? active):IWorkspacePlacement
     {
         public PlacementSnapshot Capture(LayoutPlacement placement)=>native.Capture(placement);
         public bool Changed(PlacementSnapshot before)=>native.Changed(before);
@@ -54,8 +58,7 @@ internal sealed partial class WorkspaceService
         public void Move(LayoutPlacement placement)
         {
             native.Move(placement);
-            if(targetActive)native.Raise(placement.Key,peers);
-            else if(active is not null)native.Below(placement.Key,active);
+            if(active is not null)native.Below(placement.Key,active);
         }
     }
 }

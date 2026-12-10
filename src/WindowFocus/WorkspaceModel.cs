@@ -134,7 +134,18 @@ internal static class WorkspaceGeometry
         double sum=weights?.Sum()??count;
         for(int i=0;i<count;i++)result[i+1]=result[i]+(weights?[i]??1)/sum;
         result[count]=1;
+        for(int i=1;i<=count;i++)if(result[i]<=result[i-1])throw new InvalidDataException("Grid proportions produce an empty cell.");
         return result;
+    }
+    public static NormalRect Snap(NormalRect rect,MonitorLayout layout)
+    {
+        if(!rect.Valid)throw new InvalidDataException("Invalid zone geometry.");
+        var xs=Edges(layout.Columns,layout.ColumnWeights);
+        var ys=Edges(layout.Rows,layout.RowWeights);
+        static double Nearest(double value,double[] edges)=>edges.MinBy(edge=>Math.Abs(edge-value));
+        double x=Nearest(rect.X,xs),y=Nearest(rect.Y,ys);
+        double right=Nearest(rect.X+rect.Width,xs),bottom=Nearest(rect.Y+rect.Height,ys);
+        return right<=x||bottom<=y?rect:new(x,y,right-x,bottom-y);
     }
     public static List<Zone> Grid(int rows,int columns,IReadOnlyList<double>? rowWeights=null,IReadOnlyList<double>? columnWeights=null)
     {

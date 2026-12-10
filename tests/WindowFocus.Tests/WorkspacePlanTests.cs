@@ -142,6 +142,13 @@ internal static class WorkspacePlanTests
         assert(indirectErrors.Count==1&&saved.SequenceEqual(indirectOriginals),"Partial Undo retains the entire baseline for a dependent retry");
         int indirectRestores=indirect.Restores;
         assert(WorkspaceExecution.Undo(saved,indirect,s=>saved=s.ToList()).Count==0&&saved.Count==0&&indirect.Restores==indirectRestores+1,"Retry verifies the full batch and skips an already restored member");
+        using var cancelRestore=new CancellationTokenSource();
+        var cancelingRestore=new Fake(bounds,third,cancelAfterRestore:cancelRestore);
+        WorkspaceExecution.Apply(plan,cancelingRestore,s=>saved=s.ToList(),CancellationToken.None);
+        var canceledOriginals=saved.ToArray();
+        var undoCanceled=WorkspaceExecution.Undo(canceledOriginals,cancelingRestore,s=>saved=s.ToList(),cancelRestore.Token);
+        assert(undoCanceled.Count==1&&undoCanceled[0].Contains("canceled")&&saved.SequenceEqual(canceledOriginals)&&cancelingRestore.Restores==1,"Mid-Undo cancellation retains all original entries");
+        assert(WorkspaceExecution.Undo(saved,cancelingRestore,s=>saved=s.ToList()).Count==0&&saved.Count==0&&cancelingRestore.Restores==2,"Canceled Undo resumes without redundant native movement");
         var invalidated=new Fake(bounds,third,invalidFinal:second);
         var invalidReport=WorkspaceExecution.Apply(plan,invalidated,s=>saved=s.ToList(),CancellationToken.None);
         assert(!invalidReport.Complete&&invalidReport.Results.Any(r=>r.ProfileId==b.Id&&r.Reason!.StartsWith("Final placement verification failed:"))&&saved.Count==2,"A later action invalidating an earlier placement reports failure and retains the original baseline");
@@ -156,7 +163,7 @@ internal static class WorkspacePlanTests
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
     }
-    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null,bool skipMove=false,Identity? invalidFinal=null):IWorkspacePlacement
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null,bool skipMove=false,Identity? invalidFinal=null,CancellationTokenSource? cancelAfterRestore=null):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
         public int Restores {get;private set;}
@@ -176,6 +183,7 @@ internal static class WorkspacePlanTests
         public void Restore(PlacementSnapshot s)
         {
             Restores++;changed.Remove(s.Binding);
+            cancelAfterRestore?.Cancel();
             if(restoreSideEffect is not null&&s.Binding!=restoreSideEffect.RecordKey)changed.Add(restoreSideEffect.RecordKey);
         }
     }

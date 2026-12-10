@@ -178,8 +178,19 @@ internal sealed partial class WorkspaceWindow : Window
         combo.SelectionChanged+=async (_,_)=>{if(combo.SelectedItem is T next)await Safe(async ()=>{try{await action(next);}catch{Render();throw;}});};
         panel.Children.Add(combo);
     }
-    private async Task Safe(Func<Task> action)
+    private Task Safe(Func<Task> action)
     {
+        if(Dispatcher.CheckAccess())
+        {
+            if(busy||closed)return Task.CompletedTask;
+            if(SynchronizationContext.Current is System.Windows.Threading.DispatcherSynchronizationContext)
+                return SafeCore(action);
+        }
+        return Dispatcher.InvokeAsync<Task>(()=>SafeCore(action)).Task.Unwrap();
+    }
+    private async Task SafeCore(Func<Task> action)
+    {
+        Dispatcher.VerifyAccess();
         if(busy||closed)return;
         busy=true;body.IsEnabled=false;
         using var cts=new CancellationTokenSource();

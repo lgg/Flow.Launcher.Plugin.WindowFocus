@@ -62,12 +62,12 @@ internal sealed partial class WorkspaceWindow : Window
         windows.SelectionChanged+=(_,_)=>{if(!renderingInventory)RenderProperties();};
         windows.PreviewMouseLeftButtonDown+=(_,e)=>dragStart=e.GetPosition(windows);
         windows.PreviewMouseMove+=(_,e)=>{
-            if(busy||e.LeftButton!=MouseButtonState.Pressed||windows.SelectedItem is not ListBoxItem {Tag:InventoryRow row})return;
+            if(view!="Workspace"||showLive||Current is null||busy||e.LeftButton!=MouseButtonState.Pressed||windows.SelectedItem is not ListBoxItem {Tag:InventoryRow row})return;
             var point=e.GetPosition(windows);
             if(Math.Abs(point.X-dragStart.X)<SystemParameters.MinimumHorizontalDragDistance&&Math.Abs(point.Y-dragStart.Y)<SystemParameters.MinimumVerticalDragDistance)return;
             DragDrop.DoDragDrop(windows,new DataObject("WindowFocus.Inventory",row),DragDropEffects.Move);
         };
-        windows.MouseDoubleClick+=async (_,_)=>await Safe(RenameSelected);
+        windows.MouseDoubleClick+=async (_,_)=>{if(windows.SelectedItem is ListBoxItem)await Safe(RenameSelected);};
         filter.TextChanged+=(_,_)=>RenderInventory();
         AutomationProperties.SetName(filter,"Filter windows");AutomationProperties.SetName(windows,"Window inventory");
         mapScroll.PreviewMouseDown+=(_,e)=>{
@@ -249,55 +249,97 @@ internal sealed partial class WorkspaceWindow : Window
         var ids=Current?.Layouts.Select(m=>m.MonitorId).ToHashSet()??new HashSet<string>();
         return data.Displays.Concat(data.State.Displays.Where(d=>ids.Contains(d.Id)&&!data.Displays.Any(x=>x.Id==d.Id))).ToArray();
     }
-    private Brush Outline(bool active)=>active?SystemColors.HighlightBrush:dark?Brushes.Gray:Brushes.DimGray;
-    private Brush Fill(bool active)=>highContrast?SystemColors.ControlBrush:active?(dark?Brushes.DarkSlateBlue:Brushes.AliceBlue):(dark?Brushes.DarkSlateGray:Brushes.WhiteSmoke);
+    private Brush MapBrush(string key)=>(Brush)Resources[key];
+    private Brush Outline(bool active)=>MapBrush(active?"WorkspaceAccent":"WorkspaceLine");
+    private Brush Fill(bool active)=>MapBrush(active?"WorkspaceSelected":"WorkspaceZone");
     private void RenderMap()
     {
-        if(closed)return;canvas.Children.Clear();var displays=MapDisplays();
+        if(closed||view!="Workspace"||!Resources.Contains("WorkspaceZone"))return;
+        canvas.Children.Clear();
+        bool liveMode=showLive||Current is null;
+        var displays=liveMode?data.Displays:MapDisplays();
         if(displays.Count==0)
         {
-            canvas.Width=400;canvas.Height=200;canvas.Children.Add(new TextBlock{Text="No connected displays. Refresh after connecting a display.",TextWrapping=TextWrapping.Wrap,Width=360,Margin=new Thickness(10)});return;
+            canvas.Width=300;canvas.Height=100;canvas.Children.Add(new TextBlock{Text="No displays found. Connect a display and refresh.",TextWrapping=TextWrapping.Wrap,Width=280,Margin=new Thickness(10)});return;
         }
-        int minX=displays.Min(d=>d.Bounds.Left),minY=displays.Min(d=>d.Bounds.Top),maxX=displays.Max(d=>d.Bounds.Right),maxY=displays.Max(d=>d.Bounds.Bottom);
-        double width=Math.Max(1,maxX-minX),height=Math.Max(1,maxY-minY);
-        double scale=Math.Max(.02,Math.Min(Math.Max(200,mapScroll.ActualWidth-30)/width,Math.Max(200,mapScroll.ActualHeight-40)/height))*zoom;
-        canvas.Width=width*scale+24;canvas.Height=height*scale+24;
-        foreach(var display in displays)
+        // Keep connected displays in their real topology. Disconnected layouts are
+        // shown separately, so stale positions cannot cover a connected display.
+        var connected=displays.Where(d=>data.Displays.Any(x=>x.Id==d.Id)).ToArray();
+        var offline=displays.Where(d=>!data.Displays.Any(x=>x.Id==d.Id)).ToArray();
+        var positions=new List<(DisplayReference Display,double X,double Y)>();
+        double minX=connected.Length>0?connected.Min(d=>d.Bounds.Left):0;
+        double minY=connected.Length>0?connected.Min(d=>d.Bounds.Top):0;
+        double width=connected.Length>0?connected.Max(d=>d.Bounds.Right)-minX:0;
+        double height=connected.Length>0?connected.Max(d=>d.Bounds.Bottom)-minY:0;
+        foreach(var d in connected)positions.Add((d,d.Bounds.Left-minX,d.Bounds.Top-minY));
+        if(offline.Length>0)
         {
-            double x=(display.Bounds.Left-minX)*scale+12,y=(display.Bounds.Top-minY)*scale+12;
-            bool offline=!data.Displays.Any(d=>d.Id==display.Id);
-            var border=new Border{Width=display.Bounds.Width*scale,Height=display.Bounds.Height*scale,BorderThickness=new Thickness(2),BorderBrush=Outline(monitorId==display.Id),Background=Fill(false),AllowDrop=true};
-            Canvas.SetLeft(border,x);Canvas.SetTop(border,y);
-            border.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;RenderMap();RenderProperties();e.Handled=true;};
-            border.Drop+=async (_,e)=>{if(!showLive&&e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>DropOnMonitor(display,row));}};
-            canvas.Children.Add(border);
-            var label=new TextBlock{Text=$"{display.Name} · {display.Bounds.Width}×{display.Bounds.Height}"+(offline?" · offline":""),FontWeight=FontWeights.SemiBold,IsHitTestVisible=false,FontSize=11};
-            Canvas.SetLeft(label,x+5);Canvas.SetTop(label,y+3);Panel.SetZIndex(label,1000);canvas.Children.Add(label);
-            double wx=x+(display.Work.Left-display.Bounds.Left)*scale,wy=y+(display.Work.Top-display.Bounds.Top)*scale,ww=display.Work.Width*scale,wh=display.Work.Height*scale;
-            var layout=showLive?null:Current?.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
-            if(layout is null)
+            double x=0,y=height+(connected.Length>0?160:0);
+            foreach(var d in offline){positions.Add((d,x,y));x+=d.Bounds.Width+120;}
+            width=Math.Max(width,x-120);height=y+offline.Max(d=>d.Bounds.Height);
+        }
+        width=Math.Max(1,width);height=Math.Max(1,height);
+        double viewportW=mapScroll.ViewportWidth>0?mapScroll.ViewportWidth:mapScroll.ActualWidth;
+        double viewportH=mapScroll.ViewportHeight>0?mapScroll.ViewportHeight:mapScroll.ActualHeight;
+        double scale=Math.Max(.02,Math.Min(Math.Max(80,viewportW-24)/width,Math.Max(80,viewportH-24)/height))*zoom;
+        canvas.Width=width*scale+24;canvas.Height=height*scale+24;
+        foreach(var (display,px,py) in positions)
+        {
+            double x=px*scale+14,y=py*scale+14;
+            double cardW=Math.Max(8,display.Bounds.Width*scale-4),cardH=Math.Max(8,display.Bounds.Height*scale-4);
+            bool isOffline=!data.Displays.Any(d=>d.Id==display.Id);
+            double headerHeight=Math.Min(24,cardH*.35),inset=Math.Min(3,Math.Min(cardW,cardH)*.06);
+            var monitor=new Canvas{Width=cardW,Height=cardH,ClipToBounds=true,Background=MapBrush("WorkspaceMap"),AllowDrop=!liveMode};
+            var frame=new Border{Width=cardW,Height=cardH,BorderBrush=Outline(monitorId==display.Id),BorderThickness=new Thickness(monitorId==display.Id?2:1),CornerRadius=new CornerRadius(5),Child=monitor,ClipToBounds=true};
+            Canvas.SetLeft(frame,x);Canvas.SetTop(frame,y);canvas.Children.Add(frame);
+            string title=display.Name+(isOffline?" · offline":"")+(display.Primary?" · primary":"");
+            var header=new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Width=Math.Max(1,cardW-12),Height=headerHeight,Padding=new Thickness(0,Math.Min(3,headerHeight*.15),0,0),ToolTip=$"{title} · {display.Bounds.Width}×{display.Bounds.Height}"};
+            Canvas.SetLeft(header,6);Canvas.SetTop(header,0);monitor.Children.Add(header);
+            AutomationProperties.SetName(frame,title);
+            monitor.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;monitorOptions=zoneOptions=false;RenderMap();RenderProperties();e.Handled=true;};
+            monitor.Drop+=async (_,e)=>{if(!liveMode&&e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>DropOnMonitor(display,row));}};
+            double bodyW=Math.Max(1,cardW-2*inset),bodyH=Math.Max(1,cardH-headerHeight-2*inset);
+            double wx=inset+(display.Work.Left-display.Bounds.Left)/(double)display.Bounds.Width*bodyW;
+            double wy=headerHeight+inset+(display.Work.Top-display.Bounds.Top)/(double)display.Bounds.Height*bodyH;
+            double ww=Math.Max(1,display.Work.Width/(double)display.Bounds.Width*bodyW),wh=Math.Max(1,display.Work.Height/(double)display.Bounds.Height*bodyH);
+            var layout=liveMode?null:Current?.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
+            if(liveMode)
             {
                 foreach(var window in data.Windows.Where(w=>w.Monitor?.LayoutId==display.Id&&!data.Ignored(w)&&w.CurrentDesktop==true&&w.Bounds.Intersect(display.Work).Valid).Reverse())
                 {
                     var rect=NormalRect.Capture(window.Bounds,display.Work);
-                    var live=new Border{BorderBrush=Outline(false),BorderThickness=new Thickness(1),Background=Fill(false),Width=Math.Max(1,rect.Width*ww),Height=Math.Max(1,rect.Height*wh),IsHitTestVisible=false,
-                        Child=new TextBlock{Text=data.Profile(window) is { } profile?ProfileLabel(profile):window.Title,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=10}};
-                    Canvas.SetLeft(live,wx+rect.X*ww);Canvas.SetTop(live,wy+rect.Y*wh);canvas.Children.Add(live);
+                    string name=data.Profile(window) is { } profile?ProfileLabel(profile):window.Title;
+                    var tile=new Border{BorderBrush=Outline(false),BorderThickness=new Thickness(1),Background=Fill(false),CornerRadius=new CornerRadius(3),Width=Math.Max(1,rect.Width*ww),Height=Math.Max(1,rect.Height*wh),ClipToBounds=true,ToolTip=name,
+                        Child=new TextBlock{Text=name,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Margin=new Thickness(4)}};
+                    tile.MouseLeftButtonDown+=(_,e)=>{
+                        monitorId=display.Id;zoneId=null;
+                        windows.SelectedItem=windows.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is InventoryRow row&&row.Live?.Key==window.Key);
+                        if(windows.SelectedItem is ListBoxItem item)windows.ScrollIntoView(item);
+                        RenderMap();RenderProperties();e.Handled=true;
+                    };
+                    Canvas.SetLeft(tile,wx+rect.X*ww);Canvas.SetTop(tile,wy+rect.Y*wh);monitor.Children.Add(tile);
                 }
                 continue;
+            }
+            if(layout is null||layout.Zones.Count==0)
+            {
+                var empty=new TextBlock{Text="No zones",TextTrimming=TextTrimming.CharacterEllipsis,Width=ww,FontSize=11,Margin=new Thickness(5,2,0,0),IsHitTestVisible=false};
+                empty.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");Canvas.SetLeft(empty,wx);Canvas.SetTop(empty,wy);monitor.Children.Add(empty);continue;
             }
             foreach(var zone in layout.Zones)
             {
                 var panel=new Grid{ClipToBounds=true};
-                var names=zone.Stack.Count==0?"Empty zone":string.Join("\n",zone.Stack.Select(id=>(id==zone.Active?"● ":"○ ")+ProfileLabel(id)+(Available(id)?"":" (unavailable)")));
-                var button=new Button{Content=new TextBlock{Text=names,TextWrapping=TextWrapping.Wrap,FontSize=11},Padding=new Thickness(4),Background=Fill(zone.Id==zoneId),BorderBrush=Outline(zone.Id==zoneId),BorderThickness=new Thickness(zone.Id==zoneId?2:1),ToolTip=names,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Top,AllowDrop=true};
+                var names=zone.Stack.Count==0?"Empty zone":string.Join("\n",zone.Stack.OrderByDescending(id=>id==zone.Active).Select(id=>(id==zone.Active?"● ":"")+ProfileLabel(id)+(Available(id)?"":" (unavailable)")));
+                string compact=zone.Stack.Count==0?"+  Drop window":zone.Stack.Count==1?ProfileLabel(zone.Stack[0]):ProfileLabel(zone.Active??zone.Stack[^1])+"\n+"+(zone.Stack.Count-1)+" in stack";
+                var text=new TextBlock{Text=compact,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Top,HorizontalAlignment=HorizontalAlignment.Stretch};
+                var button=new Button{Content=text,Padding=new Thickness(5),Background=Fill(zone.Id==zoneId),BorderBrush=Outline(zone.Id==zoneId),BorderThickness=new Thickness(zone.Id==zoneId?2:1),ToolTip=names,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Top,AllowDrop=true};
                 AutomationProperties.SetName(button,"Zone "+zone.Stack.Count+" windows: "+names);
-                button.Click+=(_,_)=>{zoneId=zone.Id;monitorId=display.Id;RenderMap();RenderProperties();};
+                button.Click+=(_,_)=>{zoneId=zone.Id;monitorId=display.Id;zoneOptions=false;RenderMap();RenderProperties();};
                 button.Drop+=async (_,e)=>{if(e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>Assign(row,zone.Id));}};
                 panel.Children.Add(button);
-                if(layout.Mode==LayoutMode.Freeform){AddThumb(panel,zone,layout,ww,wh,false);AddThumb(panel,zone,layout,ww,wh,true);}
+                if(layout.Mode==LayoutMode.Freeform&&zone.Id==zoneId){AddThumb(panel,zone,layout,ww,wh,false);AddThumb(panel,zone,layout,ww,wh,true);}
                 panel.Width=Math.Max(1,zone.Rect.Width*ww);panel.Height=Math.Max(1,zone.Rect.Height*wh);
-                Canvas.SetLeft(panel,wx+zone.Rect.X*ww);Canvas.SetTop(panel,wy+zone.Rect.Y*wh);canvas.Children.Add(panel);
+                Canvas.SetLeft(panel,wx+zone.Rect.X*ww);Canvas.SetTop(panel,wy+zone.Rect.Y*wh);monitor.Children.Add(panel);
             }
         }
     }

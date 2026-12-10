@@ -108,11 +108,11 @@ internal sealed partial class WorkspaceWindow
             else Hint(chooser,"No layouts yet. Start with New or capture your current named windows.");
             var toolRow=Actions(mapTools);
             bool live=showLive||Current is null;
-            Add(toolRow,"Layout",()=>{showLive=false;RenderMap();RenderProperties();RenderShell();return Task.CompletedTask;},Current is not null,!live);
-            Add(toolRow,"Live",()=>{showLive=true;RenderMap();RenderProperties();RenderShell();return Task.CompletedTask;},true,live);
-            Add(toolRow,"−",()=>{zoom=Math.Max(.3,zoom/1.2);RenderMap();return Task.CompletedTask;});
+            Add(toolRow,"Layout",()=>{showLive=false;Render();return Task.CompletedTask;},Current is not null,!live);
+            Add(toolRow,"Live",()=>{showLive=true;Render();return Task.CompletedTask;},true,live);
+            var minus=Add(toolRow,"−",()=>{zoom=Math.Max(.3,zoom/1.2);RenderMap();return Task.CompletedTask;});AutomationProperties.SetName(minus,"Zoom out");
             Add(toolRow,"Fit",()=>{zoom=1;RenderMap();return Task.CompletedTask;});
-            Add(toolRow,"+",()=>{zoom=Math.Min(5,zoom*1.2);RenderMap();return Task.CompletedTask;});
+            var plus=Add(toolRow,"+",()=>{zoom=Math.Min(5,zoom*1.2);RenderMap();return Task.CompletedTask;});AutomationProperties.SetName(plus,"Zoom in");
             Hint(mapTools,live?"Live positions · read-only":"Select a display or zone. Drag a window onto a zone to assign it.");
         }
         else if(view=="Presets")
@@ -120,7 +120,7 @@ internal sealed partial class WorkspaceWindow
             Add(commands,"New",NewPreset,primary:true);Add(commands,"Capture",Capture);Add(commands,"Import",Import);
             RenderPresetList();return;
         }
-        else if(view=="Inbox")Add(commands,"Review visible",Acknowledge,windows.Items.Count>0);
+        else if(view=="Inbox")Add(commands,"Review visible",Acknowledge);
         RenderWindowList();
     }
     private void RenderPresetList()

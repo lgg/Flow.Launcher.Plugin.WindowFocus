@@ -417,7 +417,11 @@ public static class Program
                 Assert(Above(secondHwnd,hwnd),"Stack navigation raises selected member without moving either rectangle");
                 Assert(Position(hwnd)==firstRect&&Position(secondHwnd)==secondRect,"Stack navigation leaves real geometry unchanged");
                 Call("Stack",1,Property(FindLive(hwnd),"Key"),null);
-                Assert(Above(secondHwnd,hwnd),"Flow stack navigation starts at the observed member rather than a stale session selection");
+                Assert(Above(hwnd,secondHwnd),"Repeated Flow stack navigation advances from the actual front member");
+                Assert(SetWindowPos(secondHwnd,0,0,0,0,0,0x13),"Fixture changes stack z-order without moving");
+                Assert(Above(secondHwnd,hwnd),"External z-order change is visible");
+                Call("Stack",1,Property(FindLive(hwnd),"Key"),null);
+                Assert(Above(hwnd,secondHwnd),"Stack navigation follows external z-order changes rather than stale session selection");
                 Call("Ignore",FindLive(secondHwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
                 Call("Ignore",FindLive(hwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
                 var skippedApply=Call("Apply",stackPresetId,stackRevision,CancellationToken.None)!;

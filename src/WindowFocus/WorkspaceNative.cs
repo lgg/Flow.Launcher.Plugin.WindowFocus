@@ -40,7 +40,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     }
     private static Identity Parse(string value)=>Identity.TryParse(value,out var key)&&key is not null?key:
         throw new InvalidDataException("Invalid snapshot window identity.");
-    private static int ZIndex(nint handle)
+    internal static int ZIndex(nint handle)
     {
         int z=0;var cursor=handle;
         while(z<10000&&(cursor=Native.GetWindow(cursor,3))!=0)z++;

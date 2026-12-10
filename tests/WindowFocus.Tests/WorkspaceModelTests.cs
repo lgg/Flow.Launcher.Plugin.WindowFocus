@@ -13,6 +13,9 @@ internal static class WorkspaceModelTests
         assert(pixels.All(a=>a.Intersect(work)==a),"Grid stays in work area");
         var weighted=WorkspaceGeometry.Grid(1,2,null,new[]{1.0,3.0});
         assert(weighted[0].Rect.Width==.25&&weighted[1].Rect.Width==.75,"Unequal grid proportions");
+        var weightedLayout=new MonitorLayout("display",LayoutMode.Freeform,1,2,weighted,ColumnWeights:new(){1,3});
+        assert(WorkspaceGeometry.Snap(new(.23,0,.76,1),weightedLayout)==new NormalRect(.25,0,.75,1),"Freeform snap uses weighted grid edges");
+        Reject(()=>WorkspaceGeometry.Grid(1,2,null,new[]{double.Epsilon,double.MaxValue}),assert,"Reject grid proportions that round to an empty cell");
         var merged=WorkspaceGeometry.Merge(weighted);
         assert(merged.Rect==new NormalRect(0,0,1,1),"Merge contiguous grid");
         var split=WorkspaceGeometry.Split(merged,true,.25);

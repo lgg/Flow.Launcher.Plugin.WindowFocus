@@ -37,7 +37,7 @@ internal sealed partial class WorkspaceWindow
         mapHost.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         mapHost.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         mapHost.Children.Add(mapTools);
-        mapScroll.PanningMode=PanningMode.Both;mapScroll.Content=canvas;
+        mapScroll.PanningMode=PanningMode.Both;mapScroll.Content=canvas;AutomationProperties.SetName(mapScroll,"Monitor map");
         mapScroll.HorizontalContentAlignment=HorizontalAlignment.Center;mapScroll.VerticalContentAlignment=VerticalAlignment.Center;
         mapScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto;mapScroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
         Grid.SetRow(mapScroll,1);mapHost.Children.Add(mapScroll);
@@ -183,7 +183,7 @@ internal sealed partial class WorkspaceWindow
         {Hint(right,"Select a window to see available actions.");return;}
         Label(right,row.Label,17);Hint(right,row.Status);
         bool eligible=row.Live is { } live&&!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0;
-        Add(right,"Rename",RenameSelected,eligible||row.Profile is not null,primary:true);
+        Add(right,"Rename",RenameSelected,eligible||row.Live is null&&row.Profile is not null,primary:true);
         Add(right,"Focus window",FocusSelected,eligible&&row.Live?.CurrentDesktop==true);
         Label(right,"Profile",16);
         Add(right,"Bind / rebind",BindSelected,row.Profile is not null);
@@ -192,6 +192,6 @@ internal sealed partial class WorkspaceWindow
         Label(right,"Other actions",16);
         Add(right,"Ignore window",IgnoreSelected,eligible);
         if(view=="Inbox")Add(right,"Approve late window",ApproveLate,row.Live is not null&&WorkspaceService.Suggestions(data).Any(s=>s.Key==row.Live.Key));
-        Add(right,"Open layout editor",()=>{Navigate("Workspace");return Task.CompletedTask;},Current is not null);
+        Add(right,"Open layout editor",()=>{Navigate("Workspace");return Task.CompletedTask;});
     }
 }

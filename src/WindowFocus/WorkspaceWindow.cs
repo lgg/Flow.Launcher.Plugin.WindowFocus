@@ -208,7 +208,7 @@ internal sealed partial class WorkspaceWindow : Window
         foreach(var w in data.Windows)
         {
             var profile=data.Profile(w);
-            bool ignored=data.Ignored(w),named=profile is {Details.Alias.Length:>0},assigned=profile is not null&&data.Assigned(profile.Id);
+            bool ignored=data.Ignored(w),named=profile is {Details.Alias.Length:>0},assigned=profile is not null&&AssignedHere(profile.Id);
             var states=new List<string>{named?"Named":"Unnamed",assigned?"Assigned":"Unassigned"};
             if(late.Contains(w.Key.RecordKey))states.Add("Late window suggestion");
             if(data.New(w))states.Add("New");if((w.Restricted||w.Key.Started<=0))states.Add("Restricted");if(ignored)states.Add("Ignored");
@@ -224,13 +224,13 @@ internal sealed partial class WorkspaceWindow : Window
             {
                 var count=matches.GetValueOrDefault(p.Id)?.Candidates.Count??0;
                 if(inventoryFilter=="Needs matching"&&count==0)continue;
-                rows.Add(new(null,p,ProfileLabel(p),(data.Ignored(p)?"Ignored · unavailable":count>0?$"Needs matching · {count} candidate(s)":"Unavailable")+(data.Assigned(p.Id)?" · Assigned":"")));
+                rows.Add(new(null,p,ProfileLabel(p),(data.Ignored(p)?"Ignored · unavailable":count>0?$"Needs matching · {count} candidate(s)":"Unavailable")+(AssignedHere(p.Id)?" · Assigned":"")));
             }
         foreach(var row in rows.Where(row=>(row.Label+" "+row.Status).Contains(filter.Text,StringComparison.CurrentCultureIgnoreCase)).OrderBy(row=>inventorySort switch{"Application"=>row.Live?.App??"","Monitor"=>row.Live?.Monitor?.Number.ToString("D4")??"9999","Status"=>row.Status,_=>row.Label},StringComparer.CurrentCultureIgnoreCase).ThenBy(row=>row.Label,StringComparer.CurrentCultureIgnoreCase))
         {
             var stack=new StackPanel();
             stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold,FontSize=13});
-            var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted?" · Restricted":row.Profile is null?" · Unnamed":data.Assigned(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
+            var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted?" · Restricted":row.Profile is null?" · Unnamed":AssignedHere(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
             var meta=new TextBlock{Text=summary,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Margin=new Thickness(0,3,0,0)};
             meta.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");stack.Children.Add(meta);
             var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status,HorizontalContentAlignment=HorizontalAlignment.Stretch};windows.Items.Add(item);
@@ -241,6 +241,7 @@ internal sealed partial class WorkspaceWindow : Window
         renderingInventory=false;
         if(view!="Presets")RenderProperties();
     }
+    private bool AssignedHere(Guid id)=>view=="Workspace"?Current?.Layouts.Any(m=>m.Zones.Any(z=>z.Stack.Contains(id)))==true:data.Assigned(id);
     private InventoryRow Row()=>windows.SelectedItem is ListBoxItem {Tag:InventoryRow row}?row:throw new InvalidOperationException("Select a window or profile first.");
     private static string ProfileLabel(DurableProfile p)=>p.Details.Alias.Length>0?p.Details.Alias:"Unnamed profile";
     private string ProfileLabel(Guid id)=>data.Profile(id) is { } p?ProfileLabel(p):"Missing profile";
@@ -294,7 +295,7 @@ internal sealed partial class WorkspaceWindow : Window
             var frame=new Border{Width=cardW,Height=cardH,BorderBrush=Outline(monitorId==display.Id),BorderThickness=new Thickness(monitorId==display.Id?2:1),CornerRadius=new CornerRadius(5),Child=monitor,ClipToBounds=true};
             Canvas.SetLeft(frame,x);Canvas.SetTop(frame,y);canvas.Children.Add(frame);
             string title=display.Name+(isOffline?" · offline":"")+(display.Primary?" · primary":"");
-            var header=new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Width=Math.Max(1,cardW-12),Height=headerHeight,Padding=new Thickness(0,Math.Min(3,headerHeight*.15),0,0),ToolTip=$"{title} · {display.Bounds.Width}×{display.Bounds.Height}"};
+            var header=new TextBlock{Text=title+" · "+display.Bounds.Width+"×"+display.Bounds.Height,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Width=Math.Max(1,cardW-12),Height=headerHeight,Padding=new Thickness(0,Math.Min(3,headerHeight*.15),0,0),ToolTip=$"{title} · {display.Bounds.Width}×{display.Bounds.Height}"};
             Canvas.SetLeft(header,6);Canvas.SetTop(header,0);monitor.Children.Add(header);
             AutomationProperties.SetName(frame,title);
             monitor.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;monitorOptions=zoneOptions=false;RenderMap();RenderProperties();e.Handled=true;};

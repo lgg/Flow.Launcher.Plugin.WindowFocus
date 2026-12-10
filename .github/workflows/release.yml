@@ -81,6 +81,7 @@ jobs:
           $plugin = (Resolve-Path artifacts/installed/Flow.Launcher.Plugin.WindowFocus.dll).Path
           dotnet build tests/WindowFocus.PackageTests/WindowFocus.PackageTests.csproj -c Release -p:TreatWarningsAsErrors=true -o artifacts/package-tests
           if ($LASTEXITCODE -ne 0) { throw 'Package test build failed' }
+          $env:WINDOWFOCUS_UI_PREVIEW_DIR = Join-Path $PWD 'artifacts/ui-previews'
           foreach ($mode in @('safe','unbound','default','loadfile')) {
             dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe $mode
             if ($LASTEXITCODE -ne 0) { throw "Installed package dependency test failed: $mode" }
@@ -88,6 +89,12 @@ jobs:
           Remove-Item artifacts/installed/VirtualDesktop.dll
           dotnet artifacts/package-tests/WindowFocus.PackageTests.dll $plugin $probe missing
           if ($LASTEXITCODE -ne 0) { throw 'Safe search without optional desktop library failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-ui-previews
+          path: artifacts/ui-previews/*.png
+          if-no-files-found: warn
+          retention-days: 7
       - name: Record validated source tree and artifact
         shell: pwsh
         env:

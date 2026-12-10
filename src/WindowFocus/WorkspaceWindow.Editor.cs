@@ -85,7 +85,7 @@ internal sealed partial class WorkspaceWindow
     private Task ChooseZone(MonitorLayout layout)
     {
         int i=Pick("Choose zone","Select a zone to edit.",layout.Zones.Select((z,index)=>$"Zone {index+1} · {z.Stack.Count} windows").ToArray());
-        if(i>=0){zoneId=layout.Zones[i].Id;zoneOptions=false;RenderMap();RenderProperties();}
+        if(i>=0){if(zoneId!=layout.Zones[i].Id){dropMode="Stack";zoneOptions=false;}zoneId=layout.Zones[i].Id;RenderMap();RenderProperties();}
         return Task.CompletedTask;
     }
     private void RenderMonitorOptions(MonitorLayout layout)
@@ -331,7 +331,7 @@ internal sealed partial class WorkspaceWindow
     {
         var preset=proposed??Current??throw new InvalidOperationException("Create a preset first.");
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
-        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
+        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted||live.Key.Started<=0)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
         string mode=zoneId==destination?dropMode:"Stack";
         if(row.Profile is null&&zone.Stack.Count>0&&mode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
         Guid? profileId=row.Profile?.Id;

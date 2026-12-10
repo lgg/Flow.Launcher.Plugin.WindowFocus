@@ -169,7 +169,9 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     }
     public void Bind(Guid id,OpenWindow candidate)
     {
-        var bound=WindowActions.Bind(Current(candidate));
+        var live=Current(candidate);
+        if(live.Key.Marker>0&&profiles.ReadWorkspace().Profiles.Any(p=>p.Id!=id&&p.Binding==live.Key.RecordKey))throw new InvalidOperationException("This window is already bound to another profile.");
+        var bound=WindowActions.Bind(live);
         profiles.EditWorkspace(state=>WorkspaceMatching.Bind(state,id,new(bound.Key,bound.Path??bound.App,bound.WindowClass)));
     }
     public void Unbind(Guid id)=>profiles.EditWorkspace(state=>WorkspaceMatching.Unbind(state,id));

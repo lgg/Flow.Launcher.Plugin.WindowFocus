@@ -12,15 +12,19 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         if(key.Marker<=0||!WindowIdentity.IsAlive(key)||Native.Restricted(key.Pid))throw new InvalidOperationException("The selected window is no longer available.");
         if(desktops.Identify(key.Handle).Current!=true)throw new InvalidOperationException("The window is not on the verified current desktop.");
         if(!Native.IsWindowVisible(key.Handle))throw new InvalidOperationException("The window is no longer visible.");
+        if(key.Pid==(uint)Environment.ProcessId)throw new InvalidOperationException("Host windows are not eligible for workspace placement.");
         string cls=Native.Class(key.Handle);
         var ex=Native.GetWindowLongPtr(key.Handle,-20).ToInt64();
         if(cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
             (ex&0x08000000)!=0 || ((ex&0x40000)==0&&((ex&0x80)!=0||Native.GetWindow(key.Handle,4)!=0)))
             throw new InvalidOperationException("The selected window is no longer eligible.");
+        string title=Native.Title(key.Handle);
+        if(string.IsNullOrWhiteSpace(title)||Native.DwmGetWindowAttribute(key.Handle,14,out int cloaked,sizeof(int))==0&&cloaked!=0)
+            throw new InvalidOperationException("The selected window is hidden or no longer user-facing.");
         using var process=System.Diagnostics.Process.GetProcessById((int)key.Pid);
         string? path=null;
         try{path=process.MainModule?.FileName;}catch(System.ComponentModel.Win32Exception){}
-        if(WorkspaceMatching.IsIgnored(profiles.IgnoreRules,key,path??process.ProcessName,cls,Native.Title(key.Handle)))
+        if(WorkspaceMatching.IsIgnored(profiles.IgnoreRules,key,path??process.ProcessName,cls,title))
             throw new InvalidOperationException("The selected window is ignored.");
         if(!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The selected window changed.");
         return key.Handle;

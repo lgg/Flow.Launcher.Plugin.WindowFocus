@@ -190,9 +190,10 @@ internal sealed partial class WorkspaceWindow : Window
         finally{operation=null;busy=false;if(!closed){body.IsEnabled=true;cancel.IsEnabled=false;}}
     }
     private CancellationToken Token=>operation?.Token??CancellationToken.None;
-    private async Task Refresh(bool render=true)
+    private async Task Refresh(bool render=true,bool afterOperation=false)
     {
-        data=await worker.RunAsync(service.Read,Token);
+        if(closed)return;
+        data=await worker.RunAsync(service.Read,afterOperation?CancellationToken.None:Token);
         if(closed)return;
         SynchronizeSelection();
         if(render)Render();

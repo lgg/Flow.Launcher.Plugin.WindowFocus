@@ -51,18 +51,22 @@ internal static class WorkspacePlanTests
         var report=WorkspaceExecution.Apply(plan,adapter,s=>saved=s.ToList(),CancellationToken.None);
         assert(!report.Complete&&report.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Partial failure does not block independent placement; undo tracks changed windows");
         assert(WorkspaceExecution.Undo(saved,adapter,s=>saved=s.ToList()).Count==0&&saved.Count==0,"Undo consumes verified snapshot");
+        using var midCancel=new CancellationTokenSource();
+        var moved=new Fake(bounds,third,midCancel);
+        var partial=WorkspaceExecution.Apply(plan,moved,s=>saved=s.ToList(),midCancel.Token);
+        assert(partial.Canceled&&partial.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Mid-apply cancellation keeps only the changed window snapshot");
         using var cancel=new CancellationTokenSource();
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
     }
-    private sealed class Fake(Area bounds,Identity fail):IWorkspacePlacement
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
         public PlacementSnapshot Capture(LayoutPlacement p)=>new(p.Key.RecordKey,p.MonitorId,bounds,false,false,0);
         public void Move(LayoutPlacement p)
         {
             if(p.Key==fail)throw new InvalidOperationException("Fixture refused move.");
-            changed.Add(p.Key.RecordKey);
+            changed.Add(p.Key.RecordKey);cancelAfterMove?.Cancel();
         }
         public bool Changed(PlacementSnapshot s)=>changed.Contains(s.Binding);
         public void Restore(PlacementSnapshot s)=>changed.Remove(s.Binding);

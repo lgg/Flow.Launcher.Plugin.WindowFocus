@@ -379,7 +379,7 @@ public static class Program
                 Call("Bind",profileId,FindLive(secondHwnd));
                 Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")!=0,"Explicit rebind marks the chosen real window");
                 var rebound=RunQuery("Package Test Alias",true).Single(r=>r.Title=="Package Test Alias");
-                Assert(rebound.RecordKey.StartsWith(secondHwnd.ToInt64().ToString("X")+":",StringComparison.Ordinal),"Rebind moves the alias to the exact selected HWND, not the former one");
+                Assert(rebound.RecordKey?.StartsWith(secondHwnd.ToInt64().ToString("X")+":",StringComparison.Ordinal)==true,"Rebind moves the alias to the exact selected HWND, not the former one");
                 var ignoreType=entry.Assembly.GetType("WindowFocus.IgnoreKind",true)!;
                 Call("Ignore",FindLive(secondHwnd),Enum.Parse(ignoreType,"LiveWindow"),null);
                 Assert(!RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Ignored bound window disappears from normal search");
@@ -404,7 +404,7 @@ public static class Program
                 var savedStack=Call("Save",Property(Call("State")!,"Draft"))!;
                 Assert(Position(hwnd)==geometryBefore&&Position(secondHwnd)==geometrySecond,"Assign and Save do not alter real geometry");
                 Call("RenameProfile",profileId,"Rebound shared profile","Test");
-                Assert(RunQuery("Rebound shared profile",true).Single(r=>r.Title=="Rebound shared profile").RecordKey.StartsWith(secondHwnd.ToInt64().ToString("X")+":",StringComparison.Ordinal),"Shared profile rename preserves live identity");
+                Assert(RunQuery("Rebound shared profile",true).Single(r=>r.Title=="Rebound shared profile").RecordKey?.StartsWith(secondHwnd.ToInt64().ToString("X")+":",StringComparison.Ordinal)==true,"Shared profile rename preserves live identity");
                 var savedState=Call("State")!;
                 Assert(Items(savedState,"Presets").Count(p=>Items(p,"Layouts").SelectMany(m=>Items(m,"Zones")).Any(z=>Items(z,"Stack").Cast<Guid>().Contains(profileId)))==2,"Both presets reference one durable profile");
                 var stackPresetId=(Guid)Property(savedStack,"Id");var stackRevision=(long)Property(savedStack,"Revision");

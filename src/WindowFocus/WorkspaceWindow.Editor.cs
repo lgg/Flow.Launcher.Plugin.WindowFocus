@@ -166,7 +166,7 @@ internal sealed partial class WorkspaceWindow
             string.Join("\n",preview.Placements.Select(p=>ProfileLabel(p.ProfileId)+": "+(p.Minimize?"Minimize":$"{p.Target.Width}×{p.Target.Height} @ {p.Target.Left},{p.Target.Top}")).Concat(preview.Skipped.Select(s=>ProfileLabel(s.ProfileId)+": "+s.Reason)));
         if(!DialogTheme.Message("Apply "+preset.Name,message,dark,true))return;
         var report=await worker.RunAsync(()=>service.Apply(preset.Id,preset.Revision,Token),Token);
-        changed();await Refresh();
+        changed();await Refresh(afterOperation:true);
         if(!closed)DialogTheme.Message(report.Complete?"Layout applied":"Layout partially applied",Report(report),dark);
     }
     private string Report(LayoutReport report)=>string.Join("\n",report.Results.Select(r=>ProfileLabel(r.ProfileId)+": "+r.Status+(r.Reason is null?"":" — "+r.Reason)))+(report.Canceled?"\nCanceled.":"");
@@ -174,7 +174,7 @@ internal sealed partial class WorkspaceWindow
     {
         if(!DialogTheme.Message("Undo last Apply","Restore the verified original windows and placements?",dark,true))return;
         var errors=await worker.RunAsync(()=>service.Undo(Token),Token);
-        changed();await Refresh();
+        changed();await Refresh(afterOperation:true);
         if(!closed)DialogTheme.Message("Undo",errors.Count==0?"Verified windows restored.":string.Join("\n",errors),dark);
     }
     private async Task Import()
@@ -235,7 +235,7 @@ internal sealed partial class WorkspaceWindow
     {
         var preset=proposed??Current??throw new InvalidOperationException("Create a preset first.");
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
-        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
+        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
         if(row.Profile is null&&zone.Stack.Count>0&&dropMode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
         Guid? profileId=row.Profile?.Id;
         if(profileId is { } existing&&zone.Stack.Contains(existing)){await Edit(preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==destination?z with{Active=existing}:z).ToList()}).ToList()});return;}
@@ -250,6 +250,7 @@ internal sealed partial class WorkspaceWindow
             var old=preset.Layouts.SelectMany(m=>m.Zones).FirstOrDefault(z=>z.Stack.Contains(profileId!.Value));
             if(old is null)throw new InvalidOperationException("Swap requires a window already assigned to another zone.");
             Guid other=zone.Active??zone.Stack[^1];
+            zoneId=destination;monitorId=preset.Layouts.Single(m=>m.Zones.Any(z=>z.Id==destination)).MonitorId;
             await Edit(WorkspaceGeometry.Swap(preset,profileId!.Value,other));return;
         }
         if(profileId is { } existingId)
@@ -264,7 +265,9 @@ internal sealed partial class WorkspaceWindow
         long revision=draft?.BaseRevision??selected?.Revision??0;
         var assigned=await worker.RunAsync(()=>service.AssignNew(unnamed,input[0],input[1],preset,revision,destination,data.Displays),Token);
         zoneId=destination;monitorId=assigned.Layouts.Single(m=>m.Zones.Any(z=>z.Id==destination)).MonitorId;
-        undoEdits.Push(current);redoEdits.Clear();draft=new(assigned,revision);changed();await Refresh();
+        undoEdits.Push(current);redoEdits.Clear();
+        if(undoEdits.Count>100){var keep=undoEdits.Take(100).Reverse().ToArray();undoEdits.Clear();foreach(var previous in keep)undoEdits.Push(previous);}
+        draft=new(assigned,revision);changed();await Refresh();
     }
     private async Task BindSelected()
     {

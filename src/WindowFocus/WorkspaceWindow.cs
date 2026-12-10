@@ -236,8 +236,8 @@ internal sealed partial class WorkspaceWindow : Window
     {
         if(closed)return;
         var old=(windows.SelectedItem as ListBoxItem)?.Tag as InventoryRow;
-        windows.Items.Clear();var rows=new List<InventoryRow>();var matches=data.Matches();
-        var late=WorkspaceService.Suggestions(data).Select(s=>s.Key.RecordKey).ToHashSet();
+        windows.Items.Clear();var rows=new List<InventoryRow>();var matches=data.Matches().ToDictionary(m=>m.ProfileId);
+        var late=inventoryFilter=="Inbox"?WorkspaceService.Suggestions(data).Select(s=>s.Key.RecordKey).ToHashSet():new HashSet<string>();
         foreach(var w in data.Windows)
         {
             var profile=data.Profile(w);
@@ -253,9 +253,9 @@ internal sealed partial class WorkspaceWindow : Window
             rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
         }
         if(inventoryFilter is "All" or "Unavailable" or "Needs matching" or "Inbox")
-            foreach(var p in data.State.Profiles.Where(p=>!data.Windows.Any(w=>w.Key.Marker>0&&w.Key.RecordKey==p.Binding&&!data.Ignored(w))))
+            foreach(var p in data.State.Profiles.Where(p=>!data.Visible(p)))
             {
-                var count=matches.FirstOrDefault(m=>m.ProfileId==p.Id)?.Candidates.Count??0;
+                var count=matches.GetValueOrDefault(p.Id)?.Candidates.Count??0;
                 if(inventoryFilter=="Needs matching"&&count==0)continue;
                 rows.Add(new(null,p,ProfileLabel(p),(count>0?$"Needs matching · {count} candidate(s)":"Unavailable")+(data.Assigned(p.Id)?" · Assigned":"")));
             }
@@ -272,9 +272,8 @@ internal sealed partial class WorkspaceWindow : Window
     }
     private InventoryRow Row()=>windows.SelectedItem is ListBoxItem {Tag:InventoryRow row}?row:throw new InvalidOperationException("Select a window or profile first.");
     private static string ProfileLabel(DurableProfile p)=>p.Details.Alias.Length>0?p.Details.Alias:"Unnamed profile";
-    private string ProfileLabel(Guid id)=>data.State.Profiles.FirstOrDefault(p=>p.Id==id) is { } p?ProfileLabel(p):"Missing profile";
-    private bool Available(Guid id)=>data.State.Profiles.FirstOrDefault(p=>p.Id==id) is {Binding:not null} profile &&
-        data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!w.Restricted&&!data.Ignored(w));
+    private string ProfileLabel(Guid id)=>data.Profile(id) is { } p?ProfileLabel(p):"Missing profile";
+    private bool Available(Guid id)=>data.Available(id);
     private IReadOnlyList<DisplayReference> MapDisplays()
     {
         var ids=Current?.Layouts.Select(m=>m.MonitorId).ToHashSet()??new HashSet<string>();

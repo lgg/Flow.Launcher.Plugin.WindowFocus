@@ -3,14 +3,39 @@ using System.Text.Json;
 
 namespace WindowFocus;
 
-internal sealed record WorkspaceInventory(WorkspaceState State,IReadOnlyList<OpenWindow> Windows,IReadOnlyList<DisplayReference> Displays)
+internal sealed class WorkspaceInventory
 {
-    public bool Ignored(OpenWindow w)=>WorkspaceMatching.IsIgnored(State.IgnoreRules,w.Key,w.Path??w.App,w.WindowClass,w.Title);
-    public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:State.Profiles.FirstOrDefault(p=>p.Binding==w.Key.RecordKey);
-    public bool New(OpenWindow w)=>w.Key.Started>0&&!State.Acknowledged.Contains(w.Key.Observation.RecordKey);
-    public bool Assigned(Guid id)=>State.Presets.Any(p=>p.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Stack.Contains(id)));
-    public IReadOnlyList<BindingResolution> Matches()=>WorkspaceMatching.Resolve(State.Profiles,Windows.Where(w=>!Ignored(w)&&!w.Restricted)
-        .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
+    public WorkspaceState State {get;}
+    public IReadOnlyList<OpenWindow> Windows {get;}
+    public IReadOnlyList<DisplayReference> Displays {get;}
+    private readonly Dictionary<Guid,DurableProfile> byId;
+    private readonly Dictionary<string,DurableProfile> byBinding;
+    private readonly HashSet<Identity> ignored;
+    private readonly HashSet<string> reviewed,visible,available;
+    private readonly HashSet<Guid> assigned;
+    private readonly IReadOnlyList<BindingResolution> matches;
+    public WorkspaceInventory(WorkspaceState state,IReadOnlyList<OpenWindow> windows,IReadOnlyList<DisplayReference> displays)
+    {
+        State=state;Windows=windows;Displays=displays;
+        byId=state.Profiles.ToDictionary(p=>p.Id);
+        byBinding=state.Profiles.Where(p=>p.Binding is not null).ToDictionary(p=>p.Binding!);
+        ignored=windows.Where(w=>WorkspaceMatching.IsIgnored(state.IgnoreRules,w.Key,w.Path??w.App,w.WindowClass,w.Title)).Select(w=>w.Key).ToHashSet();
+        reviewed=state.Acknowledged.ToHashSet(StringComparer.Ordinal);
+        assigned=state.Presets.SelectMany(p=>p.Layouts).SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
+        visible=windows.Where(w=>!Ignored(w)&&w.Key.Marker>0).Select(w=>w.Key.RecordKey).ToHashSet(StringComparer.Ordinal);
+        available=windows.Where(w=>!Ignored(w)&&!w.Restricted&&w.CurrentDesktop==true&&w.Key.Marker>0).Select(w=>w.Key.RecordKey).ToHashSet(StringComparer.Ordinal);
+        matches=WorkspaceMatching.Resolve(state.Profiles,windows.Where(w=>!Ignored(w)&&!w.Restricted)
+            .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
+    }
+    public bool Ignored(OpenWindow w)=>ignored.Contains(w.Key);
+    public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:byBinding.GetValueOrDefault(w.Key.RecordKey);
+    public DurableProfile? Profile(Guid id)=>byId.GetValueOrDefault(id);
+    public bool Visible(DurableProfile p)=>p.Binding is { } binding&&visible.Contains(binding);
+    public bool Available(Guid id)=>Profile(id)?.Binding is { } binding&&available.Contains(binding);
+    public bool New(OpenWindow w)=>w.Key.Started>0&&!reviewed.Contains(w.Key.Observation.RecordKey);
+    public bool Assigned(Guid id)=>assigned.Contains(id);
+    public IReadOnlyList<BindingResolution> Matches()=>matches;
+    public WorkspaceInventory WithState(WorkspaceState state)=>new(state,Windows,Displays);
 }
 internal sealed record PresetBundle(int Schema,WorkspacePreset Preset,List<DurableProfile> Profiles,List<DisplayReference> Displays);
 internal sealed partial class WorkspaceService(Profiles profiles,DesktopService desktops,Func<(IReadOnlyList<OpenWindow> Windows,IReadOnlyList<Monitor> Monitors)> refresh)

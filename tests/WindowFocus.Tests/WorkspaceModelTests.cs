@@ -35,6 +35,18 @@ internal static class WorkspaceModelTests
         preset=WorkspaceGeometry.Assign(preset,second,grid[1].Id);
         ws.Presets[0]=preset;ws.Validate();
         assert(preset.Layouts[0].Zones[1].Stack.SequenceEqual(new[]{id,second}),"Same alias profiles stack independently");
+        var third=Guid.NewGuid();ws.Profiles.Add(new(third,new Profile("Third"),null));
+        preset=WorkspaceGeometry.Assign(preset,third,grid[0].Id);
+        var swapped=WorkspaceGeometry.Swap(preset,third,second);
+        ws.Presets[0]=swapped;ws.Validate();
+        assert(swapped.Layouts[0].Zones[0].Stack.SequenceEqual(new[]{second})&&swapped.Layouts[0].Zones[1].Stack.SequenceEqual(new[]{id,third}),"Swap preserves stack positions and other members");
+        assert(swapped.Layouts[0].Zones[1].Active==third,"Swap preserves the active stack position");
+        var repeated=WorkspaceGeometry.Assign(swapped,third,grid[0].Id);
+        repeated=WorkspaceGeometry.Assign(repeated,third,grid[0].Id);
+        assert(repeated.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).Count(x=>x==third)==1,"Repeated assignment remains unique");
+        var overlap=new WorkspacePreset(Guid.NewGuid(),"Overlap",0,new(){new("display",LayoutMode.Freeform,1,1,new(){new(Guid.NewGuid(),new(0,0,.8,.8),new()),new(Guid.NewGuid(),new(.2,.2,.8,.8),new())})});
+        WorkspaceState.ValidatePreset(overlap,new HashSet<Guid>());
+        Reject(()=>WorkspaceState.ValidatePreset(overlap with{Layouts=new(){overlap.Layouts[0] with{Mode=LayoutMode.Grid}}},new HashSet<Guid>()),assert,"Grid rejects overlapping freeform zones");
         ws.Profiles.Add(ws.Profiles[0]);
         Reject(ws.Validate,assert,"Reject duplicate durable IDs");
         string folder=Path.Combine(Path.GetTempPath(),"WindowFocus-workspace-"+Guid.NewGuid().ToString("N"));

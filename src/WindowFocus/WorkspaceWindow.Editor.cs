@@ -136,7 +136,7 @@ internal sealed partial class WorkspaceWindow
             undoEdits.Push(current);redoEdits.Clear();
             if(undoEdits.Count>100){var keep=undoEdits.Take(100).Reverse().ToArray();undoEdits.Clear();foreach(var p in keep)undoEdits.Push(p);}
         }
-        draft=new(next,revision);data=data with{State=await worker.RunAsync(service.State,Token)};changed();Render();
+        draft=new(next,revision);data=await worker.RunAsync(()=>data.WithState(service.State()),Token);changed();Render();
     }
     private async Task EditHistory(bool undo)
     {
@@ -248,7 +248,8 @@ internal sealed partial class WorkspaceWindow
         {
             var old=preset.Layouts.SelectMany(m=>m.Zones).FirstOrDefault(z=>z.Stack.Contains(profileId));
             if(old is null)throw new InvalidOperationException("Swap requires a window already assigned to another zone.");
-            Guid other=zone.Active??zone.Stack[^1];preset=WorkspaceGeometry.Assign(preset,other,old.Id);
+            Guid other=zone.Active??zone.Stack[^1];
+            await Edit(WorkspaceGeometry.Swap(preset,profileId,other));return;
         }
         zoneId=destination;monitorId=preset.Layouts.Single(m=>m.Zones.Any(z=>z.Id==destination)).MonitorId;
         await Edit(WorkspaceGeometry.Assign(preset,profileId,destination));changed();await Refresh();

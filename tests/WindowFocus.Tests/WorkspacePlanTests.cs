@@ -33,6 +33,17 @@ internal static class WorkspacePlanTests
         assert(WorkspacePlanner.Plan(state,fallbackPreset,displays,windows).Placements.Count==2,"Primary fallback is explicit");
         var conflicting=fallbackPreset with{Layouts=new(){new("primary",LayoutMode.Freeform,1,1,new(){new(Guid.NewGuid(),new(0,0,1,1),new(){c.Id},c.Id)}),fallbackPreset.Layouts[0]}};
         assert(WorkspacePlanner.Plan(state,conflicting,displays,windows).Skipped.Any(n=>n.Reason.Contains("overlap")),"Fallback cannot overwrite an existing zone");
+        var automatic=preset with{Revision=1,Late=LatePolicy.Automatic};
+        state.Presets.Add(automatic);state.ActivePreset=automatic.Id;state.ActiveRevision=1;state.LateHandled.Add(second.RecordKey);
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Single().ProfileId==a.Id,"Late policy only places exact unprocessed assigned windows");
+        state.Draft=new(automatic,1);
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Editing pauses late placement");
+        state.Draft=null;state.LatePaused=true;
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Canceled apply pauses late placement");
+        state.LatePaused=false;state.Presets[0]=automatic with{Late=LatePolicy.Manual};
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Manual policy never generates late placement");
+        state.Presets[0]=automatic with{Revision=2};
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Changed preset revision disables stale late placement");
         var adapter=new Fake(bounds,second);
         var saved=new List<PlacementSnapshot>();
         var report=WorkspaceExecution.Apply(plan,adapter,s=>saved=s.ToList(),CancellationToken.None);

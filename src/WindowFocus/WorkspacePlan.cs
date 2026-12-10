@@ -9,6 +9,14 @@ internal sealed record LayoutNotice(Guid ProfileId,string Reason);
 internal sealed record LayoutPlan(IReadOnlyList<LayoutPlacement> Placements,IReadOnlyList<LayoutNotice> Skipped);
 internal static class WorkspacePlanner
 {
+    public static IReadOnlyList<LayoutPlacement> LatePlacements(WorkspaceState state,IReadOnlyList<DisplayReference> displays,IReadOnlyList<LayoutWindow> windows)
+    {
+        if(state.LatePaused||state.Draft is not null||state.ActivePreset is not { } id||state.ActiveRevision is not { } revision)return Array.Empty<LayoutPlacement>();
+        var preset=state.Presets.FirstOrDefault(p=>p.Id==id&&p.Revision==revision&&p.Late!=LatePolicy.Manual);
+        if(preset is null)return Array.Empty<LayoutPlacement>();
+        var handled=state.LateHandled.ToHashSet(StringComparer.Ordinal);
+        return Plan(state,preset,displays,windows).Placements.Where(p=>p.ZoneId.HasValue&&!handled.Contains(p.Key.RecordKey)).ToArray();
+    }
     public static LayoutPlan Plan(WorkspaceState state,WorkspacePreset preset,IReadOnlyList<DisplayReference> displays,IReadOnlyList<LayoutWindow> windows)
     {
         WorkspaceState.ValidatePreset(preset,state.Profiles.Select(p=>p.Id).ToHashSet());

@@ -163,6 +163,16 @@ internal static class WorkspaceGeometry
         var b=vertical?new NormalRect(r.X+a.Width,r.Y,r.Width-a.Width,r.Height):new NormalRect(r.X,r.Y+a.Height,r.Width,r.Height-a.Height);
         return (zone with{Rect=a},new(Guid.NewGuid(),b,new()));
     }
+    public static WorkspacePreset Swap(WorkspacePreset preset,Guid first,Guid second)
+    {
+        var zones=preset.Layouts.SelectMany(m=>m.Zones).ToArray();
+        var a=zones.SingleOrDefault(z=>z.Stack.Contains(first));
+        var b=zones.SingleOrDefault(z=>z.Stack.Contains(second));
+        if(a is null||b is null||a.Id==b.Id||first==second)throw new InvalidDataException("Swap requires two profiles in different zones.");
+        Guid Replace(Guid id)=>id==first?second:id==second?first:id;
+        return preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==a.Id||z.Id==b.Id?
+            z with{Stack=z.Stack.Select(Replace).ToList(),Active=z.Active is { } active?Replace(active):null}:z).ToList()}).ToList()};
+    }
     public static WorkspacePreset Assign(WorkspacePreset preset,Guid profile,Guid? destination)
     {
         if(destination.HasValue&&!preset.Layouts.SelectMany(m=>m.Zones).Any(z=>z.Id==destination))

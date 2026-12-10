@@ -5,13 +5,7 @@ internal sealed partial class WorkspaceService
 {
     internal static IReadOnlyList<LateSuggestion> Suggestions(WorkspaceInventory data)
     {
-        var state=data.State;
-        if(state.LatePaused||state.Draft is not null||state.ActivePreset is not { } id||state.ActiveRevision is not { } revision)return Array.Empty<LateSuggestion>();
-        var preset=state.Presets.FirstOrDefault(p=>p.Id==id&&p.Revision==revision&&p.Late!=LatePolicy.Manual);
-        if(preset is null)return Array.Empty<LateSuggestion>();
-        var plan=WorkspacePlanner.Plan(state,preset,data.Displays,Live(data));
-        var handled=state.LateHandled.ToHashSet(StringComparer.Ordinal);
-        return plan.Placements.Where(p=>p.ZoneId.HasValue&&!handled.Contains(p.Key.RecordKey))
+        return WorkspacePlanner.LatePlacements(data.State,data.Displays,Live(data))
             .Select(p=>new LateSuggestion(p.ProfileId,p.Key,p.ZoneId!.Value)).ToArray();
     }
     public IReadOnlyList<LateSuggestion> LateSuggestions()=>Suggestions(Read());

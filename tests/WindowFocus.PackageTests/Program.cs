@@ -485,21 +485,32 @@ public static class Program
                 catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){displacedStackRejected=true;}
                 Assert(displacedStackRejected,"Stack navigation refuses to raise an approved but displaced window");
 
-                // Give the minimized fixture an identifiable predecessor, rather than relying
-                // on the unrelated shell/host windows present on the runner's desktop.
+                // Let Windows choose the natural z-order of the minimized original.
+                // An iconic HWND may refuse SetWindowPos reordering despite returning success.
                 ShowWindowAsync(secondHwnd,7);
                 PumpUntil(()=>IsIconic(secondHwnd),"Original fixture becomes minimized");
-                Assert(SetWindowPos(hwnd,0,0,0,0,0,0x13)&&SetWindowPos(secondHwnd,hwnd,0,0,0,0,0x13),"Arrange known predecessor for minimized original");
-                PumpUntil(()=>GetWindow(secondHwnd,3)==hwnd,"Minimized original has a verified stack neighbor");
+                var minimizedBounds=Property(FindLive(secondHwnd),"Bounds");
                 var minimizedApply=Call("Apply",stackPresetId,lateRevision,CancellationToken.None)!;
                 Assert((bool)Property(minimizedApply,"Complete")&&!IsIconic(secondHwnd),"Explicit Apply restores minimized stack fixture");
                 var beforeUndo=Property(Call("State")!,"Undo");
                 var minimizedOriginal=Items(beforeUndo,"Windows").Single(x=>(string)Property(x,"Binding")==secondBinding);
-                Assert((bool)Property(minimizedOriginal,"Minimized")&&(string)Property(minimizedOriginal,"PreviousBinding")== (string)Property(Property(FindLive(hwnd),"Key"),"RecordKey"),"Write-ahead snapshot records minimized state and exact predecessor");
+                Assert((bool)Property(minimizedOriginal,"Minimized")&&Equals(Property(minimizedOriginal,"Bounds"),minimizedBounds),"Write-ahead snapshot records actual minimized state and normal bounds");
                 var undoErrors=((System.Collections.IEnumerable)Call("Undo")!).Cast<string>().ToArray();
                 var remainingUndo=Property(Call("State")!,"Undo");
-                Assert(IsIconic(secondHwnd)&&GetWindow(secondHwnd,3)==hwnd,"Undo restores minimized show state before verifying real stack order");
-                Assert(remainingUndo is null||!Items(remainingUndo,"Windows").Any(x=>(string)Property(x,"Binding")==secondBinding),"Verified minimized original is consumed: "+string.Join("; ",undoErrors));
+                Assert(IsIconic(secondHwnd),"Undo restores the real minimized show state");
+                var restoredBounds=Property(FindLive(secondHwnd),"Bounds");
+                Assert(new[]{"Left","Top","Right","Bottom"}.All(edge=>Math.Abs((int)Property(restoredBounds,edge)-(int)Property(minimizedBounds,edge))<=8),"Undo restores original normal bounds of minimized fixture");
+                bool retained=remainingUndo is not null&&Items(remainingUndo,"Windows").Any(x=>(string)Property(x,"Binding")==secondBinding);
+                int actualZ=0;
+                for(nint cursor=secondHwnd;actualZ<10000&&(cursor=GetWindow(cursor,3))!=0;)actualZ++;
+                var previousBinding=Property(minimizedOriginal,"PreviousBinding") as string;
+                bool exactOrder=previousBinding is not null?
+                    previousBinding.StartsWith(GetWindow(secondHwnd,3).ToInt64().ToString("X")+":",StringComparison.Ordinal):
+                    actualZ==(int)Property(minimizedOriginal,"ZOrder");
+                if(retained)
+                    Assert(undoErrors.Any(e=>e.StartsWith("Geometry and show state restored; original z-order not verified:",StringComparison.Ordinal)),"Unverifiable minimized z-order explicitly retains recovery entry");
+                else
+                    Assert(exactOrder,"Consumed minimized recovery entry has independently verified original order");
 
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

@@ -148,25 +148,43 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Position(key,before.MonitorId,before.Bounds,false,true);
         if(before.Maximized)Show(key,3,()=>Native.IsZoomed(h)&&!Native.IsIconic(h));
         if(before.Minimized)Show(key,7,()=>Native.IsIconic(h));
-        if(before.PreviousBinding is { } previous)
+        void VerifyState()
         {
-            var other=Parse(previous);
-            if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)
-            {
-                var after=Require(other);
-                bool otherTop=(Native.GetWindowLongPtr(after,-20).ToInt64()&8)!=0;
-                if(before.Topmost==otherTop)Below(key,other);
-                else if(!before.Topmost&&otherTop)Raise(key,restoreMinimized:false);
-                else throw new InvalidOperationException("Geometry restored; original stack band changed.");
-            }
-            else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original stack neighbor is unavailable.");
+            Native.InPhysicalPixels(()=>Wait(key,()=>Native.IsIconic(h)==before.Minimized&&(!Native.IsIconic(h)&&Native.IsZoomed(h))==before.Maximized&&
+                Native.MonitorFromWindow(h,2)==monitor.Handle&&Geometry.PlacementMatches(before.Minimized||before.Maximized?Native.NormalBounds(h):Native.Bounds(h),before.Bounds)&&
+                ((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)==before.Topmost,
+                "Original window geometry or show state could not be verified."));
+            RequireMonitor(before.MonitorId);
         }
-        else if(before.ZOrder==0)Raise(key,restoreMinimized:false);
-        else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Geometry restored; the original z-order cannot be verified.");
-        Native.InPhysicalPixels(()=>Wait(key,()=>Native.IsIconic(h)==before.Minimized&&(!Native.IsIconic(h)&&Native.IsZoomed(h))==before.Maximized&&
-            Native.MonitorFromWindow(h,2)==monitor.Handle&&Geometry.PlacementMatches(before.Minimized||before.Maximized?Native.NormalBounds(h):Native.Bounds(h),before.Bounds),
-            "Original window geometry or show state could not be verified."));
-        RequireMonitor(before.MonitorId);
+        VerifyState();
+        try
+        {
+            if(before.PreviousBinding is { } previous)
+            {
+                var other=Parse(previous);
+                if(WindowIdentity.IsAlive(other)&&desktops.Identify(other.Handle).Current==true)
+                {
+                    if(Native.GetWindow(h,3)!=other.Handle)
+                    {
+                        var after=Require(other);
+                        bool otherTop=(Native.GetWindowLongPtr(after,-20).ToInt64()&8)!=0;
+                        if(before.Topmost==otherTop)Below(key,other);
+                        else if(!before.Topmost&&otherTop)Raise(key,restoreMinimized:false);
+                        else throw new InvalidOperationException("Original stack band changed.");
+                    }
+                    if(!WindowIdentity.IsAlive(other))throw new InvalidOperationException("Original stack neighbor changed.");
+                }
+                else throw new InvalidOperationException("Original stack neighbor is unavailable.");
+            }
+            else if(before.ZOrder==0&&ZIndex(h)!=0)Raise(key,restoreMinimized:false);
+            else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Original z-order cannot be verified.");
+        }
+        catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            VerifyState();
+            throw new InvalidOperationException("Geometry and show state restored; original z-order not verified: "+ex.Message,ex);
+        }
+        VerifyState();
     }
     public void RequireStackBand(Identity key,Identity active)
     {

@@ -6,6 +6,45 @@ namespace WindowFocus;
 
 internal static class Native
 {
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern nint OpenProcess(uint access,[MarshalAs(UnmanagedType.Bool)] bool inherit,uint pid);
+    [DllImport("kernel32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(nint handle);
+    [DllImport("advapi32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(nint process,uint access,out nint token);
+    [DllImport("advapi32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetTokenInformation(nint token,int type,nint buffer,uint length,out uint needed);
+    [DllImport("advapi32.dll")] private static extern nint GetSidSubAuthorityCount(nint sid);
+    [DllImport("advapi32.dll")] private static extern nint GetSidSubAuthority(nint sid,uint index);
+    private static readonly Lazy<int?> OwnIntegrity=new(()=>Integrity((uint)Environment.ProcessId));
+    private static int? Integrity(uint pid)
+    {
+        nint process=OpenProcess(0x1000,false,pid);
+        if(process==0)return null;
+        try
+        {
+            if(!OpenProcessToken(process,8,out nint token))return null;
+            try
+            {
+                GetTokenInformation(token,25,0,0,out uint size);
+                if(size< (uint)IntPtr.Size||size>65536)return null;
+                nint buffer=Marshal.AllocHGlobal((int)size);
+                try
+                {
+                    if(!GetTokenInformation(token,25,buffer,size,out _))return null;
+                    nint sid=Marshal.ReadIntPtr(buffer);
+                    if(sid==0)return null;
+                    nint countPtr=GetSidSubAuthorityCount(sid);
+                    if(countPtr==0)return null;
+                    byte count=Marshal.ReadByte(countPtr);
+                    if(count==0)return null;
+                    nint rid=GetSidSubAuthority(sid,(uint)(count-1));
+                    return rid==0?null:Marshal.ReadInt32(rid);
+                }
+                finally{Marshal.FreeHGlobal(buffer);}
+            }
+            finally{CloseHandle(token);}
+        }
+        finally{CloseHandle(process);}
+    }
+    internal static bool Restricted(uint pid)=>OwnIntegrity.Value is not { } own||Integrity(pid) is not { } other||other>own;
+
     internal const string Marker = "lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2";
     internal const uint NoActivate = 0x0010, NoZOrder = 0x0004, NoOwnerZOrder = 0x0200, AsyncPosition = 0x4000;
     internal delegate bool EnumWindow(nint hwnd, nint state);
@@ -71,6 +110,32 @@ internal static class Native
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool UnhookWinEvent(nint hook);
     [DllImport("dwmapi.dll")] internal static extern int DwmGetWindowAttribute(nint hwnd,uint attribute,out int value,int size);
 
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Description;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Id;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string Key;
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplayDevices(string device,uint index,ref DisplayDevice output,uint flags);
+
+    internal static string? DisplayInterface(string device)
+    {
+        var ids=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for(uint i=0;i<32;i++)
+        {
+            var d=new DisplayDevice{Size=Marshal.SizeOf<DisplayDevice>(),Name="",Description="",Id="",Key=""};
+            if(!EnumDisplayDevices(device,i,ref d,1))break;
+            if((d.Flags&1)!=0&&!string.IsNullOrWhiteSpace(d.Id))ids.Add(d.Id);
+        }
+        return ids.Count==1?ids.Single().ToUpperInvariant():null;
+    }
+
     internal static string Title(nint h)
     {
         var sb=new StringBuilder(2048); GetWindowText(h,sb,sb.Capacity); return sb.ToString();
@@ -92,6 +157,10 @@ internal static class Native
     internal static Area Bounds(nint h)
     {
         if (!IsIconic(h)) return GetWindowRect(h,out var r)?r.Area:default;
+        return NormalBounds(h);
+    }
+    internal static Area NormalBounds(nint h)
+    {
         var p=new Placement{Length=Marshal.SizeOf<Placement>()};
         if(!GetWindowPlacement(h,ref p)) return default;
         var mi=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>(),Device=""};

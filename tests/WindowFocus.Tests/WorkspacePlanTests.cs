@@ -1,0 +1,74 @@
+using WindowFocus;
+
+internal static class WorkspacePlanTests
+{
+    public static void Run(Action<bool,string> assert)
+    {
+        var first=new Identity(10,20,30,40,50);
+        var second=new Identity(11,20,30,40,51);
+        var third=new Identity(12,20,30,40,52);
+        var state=new WorkspaceState();
+        var a=new DurableProfile(Guid.NewGuid(),new Profile("A"),first.RecordKey);
+        var b=new DurableProfile(Guid.NewGuid(),new Profile("B"),second.RecordKey);
+        var c=new DurableProfile(Guid.NewGuid(),new Profile("C"),third.RecordKey);
+        state.Profiles.AddRange(new[]{a,b,c});
+        var zone=new Zone(Guid.NewGuid(),new(0,0,1,1),new(){a.Id,b.Id},a.Id);
+        var preset=new WorkspacePreset(Guid.NewGuid(),"Layout",0,new(){new("primary",LayoutMode.Freeform,1,1,new(){zone})},Outside:OutsidePolicy.Minimize);
+        var work=new Area(-100,0,900,800);
+        var displays=new[]{new DisplayReference("primary","Primary",work,work,true)};
+        var bounds=new Area(10,10,110,110);
+        var windows=new[]{new LayoutWindow(first,"primary",bounds,true,false,false,false,false,false),
+            new LayoutWindow(second,"primary",bounds,true,false,false,false,false,false),
+            new LayoutWindow(third,"primary",bounds,true,true,false,false,false,false)};
+        var plan=WorkspacePlanner.Plan(state,preset,displays,windows);
+        assert(plan.Placements.Count==2&&plan.Placements[0].ProfileId==b.Id&&plan.Placements[1].ProfileId==a.Id,"Stack bottom-to-top, ignored outsider untouched");
+        assert(plan.Placements.All(p=>p.Target==work)&&plan.Placements[1].Raise&&plan.Placements[1].Peers!.SequenceEqual(new[]{second}),"Stack shares target rectangle");
+        var focusPlan=WorkspacePlanner.Plan(state,preset with{Focus=b.Id},displays,windows);
+        assert(focusPlan.Placements.Last().ProfileId==b.Id,"Explicit focus target becomes the active member of its stack");
+        var missing=WorkspacePlanner.Plan(state,preset,Array.Empty<DisplayReference>(),windows);
+        assert(missing.Placements.Count==0&&missing.Skipped.Count==2,"Missing display safely skipped");
+        var outside=WorkspacePlanner.Plan(state,preset,displays,windows.Select(w=>w.Key==third?w with{Ignored=false}:w).ToArray());
+        assert(outside.Placements.Single(p=>p.ProfileId==c.Id).Minimize,"Outside policy affects only verified eligible windows");
+        var restricted=WorkspacePlanner.Plan(state,preset,displays,windows.Select(w=>w.Key==first?w with{Restricted=true}:w).ToArray());
+        assert(restricted.Placements.All(p=>p.ProfileId!=a.Id)&&restricted.Skipped.Any(n=>n.ProfileId==a.Id&&n.Reason=="Restricted"),"Restricted target skipped");
+        var fallbackPreset=preset with{Missing=MissingMonitorPolicy.Primary,Layouts=new(){new("offline",LayoutMode.Freeform,1,1,new(){zone})}};
+        assert(WorkspacePlanner.Plan(state,fallbackPreset,displays,windows).Placements.Count==2,"Primary fallback is explicit");
+        var conflicting=fallbackPreset with{Layouts=new(){new("primary",LayoutMode.Freeform,1,1,new(){new(Guid.NewGuid(),new(0,0,1,1),new(){c.Id},c.Id)}),fallbackPreset.Layouts[0]}};
+        assert(WorkspacePlanner.Plan(state,conflicting,displays,windows).Skipped.Any(n=>n.Reason.Contains("overlap")),"Fallback cannot overwrite an existing zone");
+        var automatic=preset with{Revision=1,Late=LatePolicy.Automatic};
+        state.Presets.Add(automatic);state.ActivePreset=automatic.Id;state.ActiveRevision=1;state.LateHandled.Add(second.RecordKey);
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Single().ProfileId==a.Id,"Late policy only places exact unprocessed assigned windows");
+        state.Draft=new(automatic,1);
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Editing pauses late placement");
+        state.Draft=null;state.LatePaused=true;
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Canceled apply pauses late placement");
+        state.LatePaused=false;state.Presets[0]=automatic with{Late=LatePolicy.Manual};
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Manual policy never generates late placement");
+        state.Presets[0]=automatic with{Revision=2};
+        assert(WorkspacePlanner.LatePlacements(state,displays,windows).Count==0,"Changed preset revision disables stale late placement");
+        var adapter=new Fake(bounds,second);
+        var saved=new List<PlacementSnapshot>();
+        var report=WorkspaceExecution.Apply(plan,adapter,s=>saved=s.ToList(),CancellationToken.None);
+        assert(!report.Complete&&report.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Partial failure does not block independent placement; undo tracks changed windows");
+        assert(WorkspaceExecution.Undo(saved,adapter,s=>saved=s.ToList()).Count==0&&saved.Count==0,"Undo consumes verified snapshot");
+        using var midCancel=new CancellationTokenSource();
+        var moved=new Fake(bounds,third,midCancel);
+        var partial=WorkspaceExecution.Apply(plan,moved,s=>saved=s.ToList(),midCancel.Token);
+        assert(partial.Canceled&&partial.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Mid-apply cancellation keeps only the changed window snapshot");
+        using var cancel=new CancellationTokenSource();
+        cancel.Cancel();
+        assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
+    }
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null):IWorkspacePlacement
+    {
+        private readonly HashSet<string> changed=new();
+        public PlacementSnapshot Capture(LayoutPlacement p)=>new(p.Key.RecordKey,p.MonitorId,bounds,false,false,0);
+        public void Move(LayoutPlacement p)
+        {
+            if(p.Key==fail)throw new InvalidOperationException("Fixture refused move.");
+            changed.Add(p.Key.RecordKey);cancelAfterMove?.Cancel();
+        }
+        public bool Changed(PlacementSnapshot s)=>changed.Contains(s.Binding);
+        public void Restore(PlacementSnapshot s)=>changed.Remove(s.Binding);
+    }
+}

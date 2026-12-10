@@ -36,4 +36,24 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Search latency | Rapid typing with at least 30 windows; no stale results after cache refresh |
 | Malformed settings | Original is preserved on next successful write, and error is displayed |
 
-Release gate: core tests, package build and isolated installed-package dependency tests must pass. Record actual interactive verification separately; do not mark it as passed without testing.
+## Workspace 2.0 physical-device checks
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Upgrade existing 1.x data | Backup exists, aliases/groups/favorites and preferences remain, closed profiles appear unavailable, repeated restart does not generate new IDs |
+| Two presets sharing a profile | Rename once; both presets use the same profile. Rebind to the exact selected new window, not a same-title neighbor |
+| One, two and four displays | Actual relative positions, portrait/ultrawide, taskbar work areas, negative coordinates; zoom/fit/pan; collapse and resize panels |
+| Mixed DPI and display reconnect | Normalized geometry scales to current work area; stable IDs preserve mapping; ambiguous/offline monitors explicitly remap or skip |
+| Grid/freeform | 1×1–5×5, proportions, merge/split, stack/swap, freeform drag/snap, numeric edit and keyboard alternatives; invalid or canceled changes preserve draft |
+| Draft lifecycle | Close/reopen/restart restores draft. Save and discard are distinct; Save never moves live windows |
+| Apply/Undo | Preview counts and partial reasons; no activation except chosen focus; minimized/maximized and z-order restoration where supported; cancel stops remaining work |
+| Outside policies | Keep leaves unassigned windows unchanged; Minimize/Relocate affect only verified eligible profiles |
+| Ignore rules | All four scopes, preview/edit/disable/remove; ignored windows never moved by layout or outside policy; restoring a rule recovers eligibility |
+| Inbox | Acknowledge reviewed windows; new windows are not marked merely by discovery; ambiguous candidates require user selection |
+| Stacks | Members share the zone, inactive windows remain underneath; Next/Prev raises only eligible member; incompatible always-on-top state reports a limitation |
+| Late windows | Manual attaches no extra hooks; Confirm produces Inbox suggestion; Automatic only acts on exact assigned bindings without activation. Draft editing pauses late processing |
+| Missing desktop library | Normal discovery and Workspace work through documented desktop membership; unavailable membership skips movement |
+| Accessibility | Keyboard assignment, selection, editing, controls and screen-reader labels; light/dark/high-contrast; test with theme switch and real DPI |
+| Release ZIP | Update through ghpm and manual install; plugin.json at archive root, version 2.0.0, checksum matches, host SDK not bundled |
+
+Release gate: core tests, package build and extracted installed-package tests must pass. The master publication job accepts only the ZIP from a successful validation of the identical Git tree. Physical mixed-DPI displays, hardware topology changes, actual installed Flow Launcher and Windows 10/11 interactive behavior must be recorded separately; this guide is not evidence that they have been tested.

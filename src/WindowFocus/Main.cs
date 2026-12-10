@@ -15,6 +15,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     internal Main(string settingsPath) => this.settingsPath=settingsPath;
 
     private sealed record WindowContext(OpenWindow Window,string Keyword);
+    private sealed record PresetContext(Guid Id,long Revision);
     private const string Icon="Images/icon.png";
     private readonly DesktopService desktops=new();
     private readonly RenameSession renameSession=new();
@@ -73,10 +74,14 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private IReadOnlyList<Monitor> monitors=Array.Empty<Monitor>();
     private WindowRegistry registry=null!;
     private WindowActions actions=null!;
+    private WorkspaceService workspace=null!;
+    private WorkspaceWindow? workspaceWindow;
+    private LateWatcher lateWatcher=null!;
     private PluginInitContext context=null!;
     private Dispatcher dispatcher=null!;
     private RecentWindows recent=null!;
     private IReadOnlyList<OpenWindow> snapshot=Array.Empty<OpenWindow>();
+    private IReadOnlyList<OpenWindow> inventory=Array.Empty<OpenWindow>();
     private IReadOnlyList<DesktopInfo> desktopList=Array.Empty<DesktopInfo>();
     private long scannedAt=-1000;
     private long generation;
@@ -95,9 +100,12 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             await worker.RunAsync(()=>{
                 profiles=new Profiles(settingsPath);
                 registry=new WindowRegistry(desktops);
-                actions=new WindowActions(desktops);
+                actions=new WindowActions(desktops,profiles);
+                workspace=new WorkspaceService(profiles,desktops,()=>{Snapshot(true);return (inventory,monitors);});
                 desktops.AdvancedEnabled=profiles.AdvancedDesktopActions;
                 recent=new RecentWindows();
+                lateWatcher=new LateWatcher(profiles,workspace,worker,Notify);
+                lateWatcher.Sync();
             }).ConfigureAwait(false);
             context.API.VisibilityChanged+=OnLauncherVisibilityChanged;
             visibilitySubscribed=true;
@@ -106,7 +114,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }
         catch
         {
-            worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
+            worker.Stop(()=>{try{lateWatcher?.Dispose();recent?.Dispose();}finally{desktops.Dispose();}});
             throw;
         }
     }
@@ -142,7 +150,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             long started=Environment.TickCount64;
             var displays=WindowRegistry.Monitors();
-            var windows=registry.Scan(displays,CancellationToken.None);
+            var windows=registry.Scan(displays,token);
+            inventory=windows;
             var ds=desktops.List();
             snapshot=windows;
             Volatile.Write(ref desktopList,ds);
@@ -153,7 +162,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             lastScanMs=scannedAt-started;
         }
         token.ThrowIfCancellationRequested();
-        return (snapshot,desktopList);
+        var rules=profiles.IgnoreRules;
+        return (rules.Count==0?snapshot:snapshot.Where(w=>!WorkspaceMatching.IsIgnored(rules,w.Key,w.Path??w.App,w.WindowClass,w.Title)).ToArray(),desktopList);
     }
 
     private void Invalidate()
@@ -194,6 +204,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         {
             bool hide=await operation().ConfigureAwait(false);
             Invalidate();
+            if(!disposed)await SyncLateAsync().ConfigureAwait(false);
             return hide && !disposed;
         }
         catch(ObjectDisposedException) when(disposed) { return false; }
@@ -238,6 +249,17 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
 
     private Result? SpecialCommand(string query)
     {
+        var section=query.ToLowerInvariant() switch
+        {
+            "workspace"=>"Workspace","windows"=>"Windows","inbox"=>"Inbox","unnamed"=>"Unnamed","ignored"=>"Ignored",_=>null
+        };
+        if(section is not null)return WorkflowCommand("Window Focus · "+section,"Open the native Workspace editor without moving windows",()=>OpenWorkspaceAsync(section));
+        if(query.Equals("capture",StringComparison.OrdinalIgnoreCase))
+            return WorkflowCommand("Capture current layout","Capture named windows to an editable draft, without moving them",()=>OpenWorkspaceAsync("Workspace",capture:true));
+        if(query.Equals("undo",StringComparison.OrdinalIgnoreCase))
+            return WorkflowCommand("Undo last layout Apply","Restore verified original placements",UndoWorkspaceAsync);
+        if(query.Equals("stack next",StringComparison.OrdinalIgnoreCase)||query.Equals("stack prev",StringComparison.OrdinalIgnoreCase))
+            return WorkflowCommand("Switch stack member","Raise the next or previous member without moving other windows",()=>SwitchStackAsync(query.EndsWith("next",StringComparison.OrdinalIgnoreCase)?1:-1));
         if(query.Equals("recover all",StringComparison.OrdinalIgnoreCase))
             return WorkflowCommand("Recover lost windows","Center only windows outside all connected displays",RecoverAllAsync);
         if(query.Equals("diagnostics",StringComparison.OrdinalIgnoreCase))
@@ -275,6 +297,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             long resultEpoch=Volatile.Read(ref renameRefreshEpoch);
             nint renameMonitor=rename?recent.RenameMonitor():0;
             var (windows,ds)=Snapshot(query.IsReQuery,token);
+            if(!rename&&(q.Equals("layouts",StringComparison.OrdinalIgnoreCase)||q.Equals("layout",StringComparison.OrdinalIgnoreCase)||q.StartsWith("layout ",StringComparison.OrdinalIgnoreCase)))return PresetResults(q,windows);
             if(!rename && q.Equals("last",StringComparison.OrdinalIgnoreCase))
             {
                 var previous=recent.Previous(windows);
@@ -326,7 +349,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             }
             if(!rename && q.Length==0)
             {
-                list.Add(new Result{Title="Name or rename a window",SubTitle="Last active window on this monitor first · wf rename",IcoPath=Icon,Score=1000,Action=_=>{context.API.ChangeQuery(keyword+" rename ",true);return false;}});
+                list.Add(new Result{Title="Name or rename a window",SubTitle="Last active window on this monitor first · "+keyword+" rename",IcoPath=Icon,Score=1000,Action=_=>{context.API.ChangeQuery(keyword+" rename ",true);return false;}});
+                list.Add(WorkflowCommand("Open Window Workspace","Arrange named windows and manage presets · "+keyword+" workspace",()=>OpenWorkspaceAsync("Workspace"),900));
             }
             if(q.Length==0 && pending is not null)list.AddRange(PendingRenameResults(pending,keyword));
             foreach(var duplicate in list.GroupBy(r=>(r.Title,r.SubTitle)).Where(g=>g.Count()>1))
@@ -341,13 +365,97 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             return new(){Information("Window search unavailable",ex.Message)};
         }
     }
+    private List<Result> PresetResults(string query,IReadOnlyList<OpenWindow> windows)
+    {
+        var state=workspace.State();
+        string filter=query.StartsWith("layout ",StringComparison.OrdinalIgnoreCase)?query[7..].Trim():"";
+        var terms=Search.Parse(filter).ToArray();
+        var candidates=state.Presets.Where(p=>terms.Length==1&&terms[0].Literal?p.Name.Equals(terms[0].Value,StringComparison.OrdinalIgnoreCase):terms.All(t=>p.Name.Contains(t.Value,StringComparison.OrdinalIgnoreCase))).ToArray();
+        var results=new List<Result>();
+        foreach(var preset in candidates.OrderByDescending(p=>p.Name.Equals(string.Join(" ",terms.Select(t=>t.Value)),StringComparison.OrdinalIgnoreCase)).ThenBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(p=>p.Id))
+        {
+            var ids=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
+            int available=state.Profiles.Count(p=>ids.Contains(p.Id)&&p.Binding is not null&&windows.Any(w=>w.Key.RecordKey==p.Binding&&w.CurrentDesktop==true&&!w.Restricted));
+            string suffix=candidates.Count(p=>p.Name.Equals(preset.Name,StringComparison.OrdinalIgnoreCase))>1?" · "+preset.Id.ToString("N")[..8]:"";
+            var result=WorkflowCommand("Apply: "+preset.Name+suffix,$"{available}/{ids.Count} available · "+(state.ActivePreset==preset.Id?(state.ActiveRevision!=preset.Revision?"Older revision applied":state.Partial?"Partially applied":"Active"):"Saved layout"),()=>ApplyWorkspaceAsync(preset.Id,preset.Revision));
+            result.RecordKey="preset:"+preset.Id.ToString("N");
+            result.ContextData=new PresetContext(preset.Id,preset.Revision);
+            result.AddSelectedCount=false;
+            results.Add(result);
+        }
+        if(results.Count==0)results.Add(Information("No matching presets","Create a layout in "+Volatile.Read(ref lastActionKeyword)+" workspace"));
+        results.Add(WorkflowCommand("Manage presets","Open the editor without applying a layout",()=>OpenWorkspaceAsync("Presets"),500));
+        return results;
+    }
+    private async Task<bool> OpenWorkspaceAsync(string section,Guid? presetId=null,Identity? window=null,bool capture=false)
+    {
+        nint launcher=await OnUiAsync(()=>Application.Current?.MainWindow is { } host?new System.Windows.Interop.WindowInteropHelper(host).Handle:0).ConfigureAwait(false);
+        var data=await worker.RunAsync(()=>{
+            var inventory=workspace.Read();
+            var handle=launcher==0?0:Native.MonitorFromWindow(launcher,2);
+            var display=monitors.FirstOrDefault(m=>m.Handle==handle)??WindowRegistry.CurrentMonitor();
+            return (Inventory:inventory,Start:display.Work);
+        }).ConfigureAwait(false);
+        var editor=await OnUiAsync(()=>{
+            if(workspaceWindow is null)
+            {
+                var created=new WorkspaceWindow(workspace,worker,data.Inventory,()=>context.API.IsApplicationDarkTheme(),WorkspaceChanged,data.Start,section);
+                workspaceWindow=created;
+                created.Closed+=(_,_)=>{if(ReferenceEquals(workspaceWindow,created))workspaceWindow=null;};
+                created.Show();
+            }
+            var current=workspaceWindow;
+            if(current is null)throw new InvalidOperationException("Workspace closed.");
+            if(current.WindowState==WindowState.Minimized)current.WindowState=WindowState.Normal;
+            current.Activate();
+            return current;
+        }).ConfigureAwait(false);
+        await (await OnUiAsync<Task>(()=>editor.Reopen(section,presetId,window,data.Inventory)).ConfigureAwait(false)).ConfigureAwait(false);
+        if(capture)await (await OnUiAsync<Task>(editor.CaptureFromFlow).ConfigureAwait(false)).ConfigureAwait(false);
+        return true;
+    }
+    private void WorkspaceChanged()
+    {
+        RefreshResults();
+        _=SyncLateAsync();
+    }
+    private async Task SyncLateAsync()
+    {
+        try{if(!disposed)await worker.RunAsync(()=>lateWatcher.Sync()).ConfigureAwait(false);}
+        catch(ObjectDisposedException) when(disposed){}
+        catch(OperationCanceledException) when(disposed){}
+        catch(Exception ex){Notify("Could not update late-window policy ("+ex.GetType().Name+").");}
+    }
+    private async Task<bool> ApplyWorkspaceAsync(Guid id,long revision)
+    {
+        var report=await worker.RunAsync(()=>workspace.Apply(id,revision,CancellationToken.None)).ConfigureAwait(false);
+        var state=await worker.RunAsync(workspace.State).ConfigureAwait(false);
+        var lines=report.Results.Select(r=>{
+            var alias=state.Profiles.FirstOrDefault(p=>p.Id==r.ProfileId)?.Details.Alias;
+            return (string.IsNullOrEmpty(alias)?r.ProfileId.ToString("N")[..8]:alias)+": "+r.Status+(r.Reason is null?"":" — "+r.Reason);
+        });
+        string message=string.Join("\n",lines);
+        await OnUiAsync(()=>{DialogTheme.Message(report.Complete?"Layout applied":"Layout partially applied",message.Length==0?"No assigned windows were available.":message,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
+        return true;
+    }
+    private async Task<bool> UndoWorkspaceAsync()
+    {
+        var errors=await worker.RunAsync(()=>workspace.Undo()).ConfigureAwait(false);
+        await OnUiAsync(()=>{DialogTheme.Message("Undo last layout",errors.Count==0?"Original verified windows restored.":string.Join("\n",errors),context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
+        return true;
+    }
+    private async Task<bool> SwitchStackAsync(int direction)
+    {
+        await worker.RunAsync(()=>{var previous=recent.LastActive(Snapshot(true).Windows);workspace.Stack(direction,previous?.Key);}).ConfigureAwait(false);
+        return true;
+    }
     private static Result Information(string title,string subtitle)=>new(){Title=title,SubTitle=subtitle,IcoPath=Icon,Score=1000,Action=_=>false};
 
     private Result WindowResult(OpenWindow w,DesktopInfo? d,int score,bool rename=false,string keyword="wf",long resultEpoch=0)
     {
         var p=profiles.Get(w.Key);
         string location=d is null?(w.CurrentDesktop==true?"Current desktop":"Desktop ?"):$"D{d.Number} · {d.Name}";
-        string status=string.Join(" · ",new[]{w.Key.Started<=0?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
+        string status=string.Join(" · ",new[]{(w.Restricted||w.Key.Started<=0)?"Restricted":null,w.Lost?"Off-screen":null,w.Minimized?"Minimized":null,w.Maximized?"Maximized":null,p.Favorite?"Favorite":null,p.Group.Length>0?p.Group:null}.OfType<string>());
         string subtitle=string.Join(" · ",new[]{rename?"Enter to rename":"Right-click / Ctrl+O: rename",p.Alias.Length>0?w.Title:null,w.App,profiles.MonitorName(w.Monitor),location,status.Length>0?status:null,w.CurrentDesktop==false && !profiles.AdvancedDesktopActions && !rename?"Switch desktop manually":null}.OfType<string>());
         string display=p.Alias.Length>0?p.Alias:w.Title;
         return new(){Title=rename?"Rename: "+display:display,SubTitle=subtitle,IcoPath=Icon,
@@ -357,21 +465,24 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
 
     public List<Result> LoadContextMenus(Result selectedResult)
     {
-        if(disposed || selectedResult.ContextData is not WindowContext selection) return new();
+        if(disposed)return new();
+        if(selectedResult.ContextData is PresetContext preset)return new(){WorkflowCommand("Open preset in Workspace","Preview or edit without moving windows",()=>OpenWorkspaceAsync("Presets",preset.Id)),WorkflowCommand("Apply preset","Explicitly apply the saved revision",()=>ApplyWorkspaceAsync(preset.Id,preset.Revision))};
+        if(selectedResult.ContextData is not WindowContext selection)return new();
         var w=selection.Window;
         if(!WindowIdentity.MatchesHandle(w.Key)) return new(){Information("Window no longer available","Refresh the search and select a live window.")};
-        if(w.Key.Started<=0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
+        if(w.Restricted||w.Key.Started<=0) return new(){Information("Window cannot be safely identified","Elevated or protected application; matching by title is not safe.")};
         var p=profiles.Get(w.Key);
         var list=new List<Result>
         {
             WorkflowCommand("Name / rename window","Private alias, independent of the application's title",()=>BeginRenameAsync(w,selection.Keyword)),
             Command("Focus window","Focus without rearranging windows",()=>actions.Focus(w)),
-            Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{var key=WindowActions.Bind(w).Key;profiles.Set(key,profiles.Get(key) with{Favorite=!p.Favorite});RefreshResults();},false),
+            WorkflowCommand("Assign / bind / ignore in Workspace","Open inventory and select this window",()=>OpenWorkspaceAsync("Windows",window:w.Key)),
+            Command(p.Favorite?"Remove from favorites":"Add to favorites","Prioritize this window in search",()=>{var key=actions.BindAllowed(w).Key;profiles.Set(key,profiles.Get(key) with{Favorite=!p.Favorite},w.Path??w.App,w.WindowClass);RefreshResults();},false),
             Command("Recover to cursor monitor","Restore and center within the visible work area",()=>actions.Recover(w,WindowRegistry.CurrentMonitor())),
             Command("Center on its monitor","Keep its desktop and center within the work area",()=>actions.CenterOnOwnMonitor(w)),
             Command("Bring here",profiles.AdvancedDesktopActions?"Move to the current desktop and cursor monitor, then focus":"Center a window on the current desktop and cursor monitor",()=>actions.Bring(w,WindowRegistry.CurrentMonitor())),
             WorkflowCommand("Preview window","Display a live DWM thumbnail when available",async ()=>{
-                var bound=await worker.RunAsync(()=>WindowActions.Bind(w)).ConfigureAwait(false);
+                var bound=await worker.RunAsync(()=>actions.BindAllowed(w)).ConfigureAwait(false);
                 await OnUiAsync(()=>PreviewWindow.ShowPreview(bound,context.API.IsApplicationDarkTheme())).ConfigureAwait(false);
                 return false;
             }),
@@ -380,12 +491,12 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             Command("Maximize","Maximize this window",()=>actions.Show(w,3)),
             Command(w.Topmost?"Disable always on top":"Always on top","Toggle topmost state",()=>actions.Topmost(w,!w.Topmost)),
             WorkflowCommand("Copy original title","Copy the current application title",async ()=>{
-                var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(WindowActions.Bind(w)))).ConfigureAwait(false);
+                var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(actions.BindAllowed(w)))).ConfigureAwait(false);
                 await OnUiAsync(()=>Clipboard.SetText(title)).ConfigureAwait(false);
                 return false;
             })
         };
-        if(p.Alias.Length>0)list.Insert(2,Command("Reset name","Remove the alias without modifying the window",()=>{profiles.Set(w.Key,profiles.Get(w.Key) with{Alias=""});RefreshResults();},false));
+        if(p.Alias.Length>0)list.Insert(2,Command("Reset name","Remove the alias without modifying the window",()=>{var key=actions.BindAllowed(w).Key;profiles.Set(key,profiles.Get(key) with{Alias=""});RefreshResults();},false));
         if(WindowActions.IsLaunchSupported(w))list.Add(Command("New application window","Launch a new window for this application",()=>actions.NewWindow(w)));
         foreach(var monitor in Volatile.Read(ref monitors))
         {
@@ -398,7 +509,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             list.Add(Command($"Move to D{target.Number} · {target.Name}","Move without switching your active desktop",()=>actions.MoveDesktop(w,target.Id)));
         }
         list.Add(WorkflowCommand("Close window","Ask the application to close normally",async ()=>{
-            var bound=await worker.RunAsync(()=>WindowActions.Bind(w)).ConfigureAwait(false);
+            var bound=await worker.RunAsync(()=>actions.BindAllowed(w)).ConfigureAwait(false);
             var title=await worker.RunAsync(()=>Native.Title(WindowActions.Check(bound))).ConfigureAwait(false);
             if(await OnUiAsync(()=>DialogTheme.Message("Close window",$"Close {title}?",context.API.IsApplicationDarkTheme(),true)).ConfigureAwait(false))
                 await worker.RunAsync(()=>actions.Close(bound)).ConfigureAwait(false);
@@ -444,7 +555,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var selected=await worker.RunAsync(()=>{
             if(SyncDraft() is { } existing && WindowIdentity.MatchesHandle(existing.Target))
                 return (Draft:existing,New:false,SameWindow:existing.Target.SameWindow(w.Key));
-            var bound=WindowActions.Bind(w);
+            var bound=actions.BindAllowed(w);
             var p=profiles.Get(bound.Key);
             return (Draft:renameSession.Start(bound.Key,Native.Title(bound.Key.Handle),p.Alias,p.Group),New:true,SameWindow:true);
         }).ConfigureAwait(false);
@@ -504,7 +615,9 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             SyncDraft();
             var draft=renameSession.Confirm(revision);
             if(draft is null)return false;
-            profiles.Set(draft.Target,profiles.Get(draft.Target) with{Alias=draft.Alias.Trim(),Group=draft.Group.Trim()});
+            var evidence=Snapshot(true).Windows.FirstOrDefault(w=>w.Key.SameWindow(draft.Target));
+            if(evidence is null)throw new InvalidOperationException("The target window is unavailable or ignored.");
+            profiles.Set(draft.Target,profiles.Get(draft.Target) with{Alias=draft.Alias.Trim(),Group=draft.Group.Trim()},evidence?.Path??evidence?.App,evidence?.WindowClass);
             renameSession.Cancel(revision);
             Invalidate();
             return true;
@@ -532,14 +645,16 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private async Task<bool> EditProfileAsync(OpenWindow w)
     {
         var current=await worker.RunAsync(()=>{
-            var bound=WindowActions.Bind(w);
+            var bound=actions.BindAllowed(w);
             var p=profiles.Get(bound.Key);
-            return (Title:Native.Title(bound.Key.Handle),Profile:p,Key:bound.Key);
+            return (Title:Native.Title(bound.Key.Handle),Profile:p,Key:bound.Key,Path:bound.Path,App:bound.App,WindowClass:bound.WindowClass);
         }).ConfigureAwait(false);
         var values=await OnUiAsync(()=>Editor.Edit("Name this window",current.Title,new[]{("Window name",current.Profile.Alias),("Group (optional)",current.Profile.Group)},context.API.IsApplicationDarkTheme())).ConfigureAwait(false);
         if(values is null)return false;
         await worker.RunAsync(()=>{
-            profiles.Set(current.Key,profiles.Get(current.Key) with{Alias=values[0].Trim(),Group=values[1].Trim()});
+            var live=Snapshot(true).Windows.FirstOrDefault(window=>window.Key==current.Key);
+            if(live is null)throw new InvalidOperationException("The target window is unavailable or ignored.");
+            profiles.Set(current.Key,profiles.Get(current.Key) with{Alias=values[0].Trim(),Group=values[1].Trim()},current.Path??current.App,current.WindowClass);
             RefreshResults();
         }).ConfigureAwait(false);
         return false;
@@ -548,7 +663,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
     private async Task<bool> RecoverAllAsync()
     {
         var initial=await worker.RunAsync(()=>{
-            var windows=Snapshot(true).Windows.Where(w=>w.Lost && !w.Minimized && w.CurrentDesktop==true && w.Key.Started>0).ToArray();
+            var windows=Snapshot(true).Windows.Where(w=>w.Lost && !w.Minimized && w.CurrentDesktop==true && !w.Restricted && w.Key.Started>0).ToArray();
             return (Windows:windows,Monitor:WindowRegistry.CurrentMonitor());
         }).ConfigureAwait(false);
         if(initial.Windows.Length==0){Notify("No lost visible windows on the current desktop.");return false;}
@@ -576,7 +691,10 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         var text=await worker.RunAsync(()=>{
             var (windows,ds)=Snapshot(true);
             var displays=Volatile.Read(ref monitors);
-            return $"Windows: {windows.Count}\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
+            var ws=profiles.ReadWorkspace();
+            var matching=WorkspaceMatching.Resolve(ws.Profiles,windows.Where(w=>!w.Restricted).Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
+            string exclusions=string.Join(", ",registry.LastExclusions.OrderBy(x=>x.Key).Select(x=>$"{x.Key}: {x.Value}"));
+            return $"Preset active: {ws.ActivePreset.HasValue} · partial: {ws.Partial}\nProfiles: {ws.Profiles.Count} · exact: {matching.Count(m=>m.Exact is not null)} · candidates: {matching.Count(m=>m.Exact is null&&m.Candidates.Count>0)}\nExcluded: {exclusions}\nRestricted: {windows.Count(w=>w.Restricted)}\nWindows: {windows.Count} ({inventory.Count-windows.Count} ignored)\nNamed: {windows.Count(w=>profiles.Get(w.Key).Alias.Length>0)}\nLost: {windows.Count(w=>w.Lost)}\nVirtual desktops: {(ds.Count==0?"not reported":ds.Count.ToString())}\nDesktop discovery: {desktops.ListingStatus}\nWindow event hooks: {recent.HookCount}/2 · late: {lateWatcher.HookCount}\nNative scans: {scanCount} (last {lastScanMs} ms)\nAdvanced desktop actions: {(profiles.AdvancedDesktopActions?"enabled":"disabled")}\n\n"+
                 string.Join("\n",displays.Select(m=>$"{profiles.MonitorName(m)}: {m.Bounds.Width}×{m.Bounds.Height} at {m.Bounds.Left},{m.Bounds.Top}"));
         }).ConfigureAwait(false);
         await OnUiAsync(()=>{DialogTheme.Message("Window Focus diagnostics",text,context.API.IsApplicationDarkTheme());}).ConfigureAwait(false);
@@ -612,7 +730,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             try{await PerformAsync(()=>profiles.SetDialogEditor(useDialog),false);}
             finally{dialogEditor.IsChecked=profiles.UseDialogEditor;dialogEditor.IsEnabled=true;}
         };
-        panel.Children.Add(new TextBlock{Text="Default: type the name directly in Flow Launcher, then select Save. Reopen wf rename to resume an unsaved draft.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
+        panel.Children.Add(new TextBlock{Text="Default: type the name directly in Flow Launcher, then select Save. Reopen the rename command to resume an unsaved draft.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         var advanced=new CheckBox{Content="Advanced cross-desktop actions (experimental)",IsChecked=profiles.AdvancedDesktopActions,Margin=new Thickness(0,12,0,4)};
         panel.Children.Add(advanced);
         panel.Children.Add(new TextBlock{Text="Off by default. Search never initializes the private Windows desktop API. Enable only if you accept the risk of shell instability when explicitly switching or moving across desktops.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
@@ -669,6 +787,8 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             }
             return false;
         });
+        Add("Open Workspace",()=>OpenWorkspaceAsync("Workspace"));
+        Add("Manage ignored windows",()=>OpenWorkspaceAsync("Ignored"));
         Add("Diagnostics",DiagnosticsAsync);
         return new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     }
@@ -684,11 +804,12 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
         }
         if(dispatcher is not null && !dispatcher.HasShutdownStarted)
         {
-            if(dispatcher.CheckAccess())DetachRenameInput();else _=dispatcher.InvokeAsync(DetachRenameInput);
+            void CleanupUi(){DetachRenameInput();workspaceWindow?.Close();workspaceWindow=null;}
+            if(dispatcher.CheckAccess())CleanupUi();else _=dispatcher.InvokeAsync(CleanupUi);
         }
         if(worker is not null)
         {
-            worker.Stop(()=>{try{recent?.Dispose();}finally{desktops.Dispose();}});
+            worker.Stop(()=>{try{lateWatcher?.Dispose();recent?.Dispose();}finally{desktops.Dispose();}});
             _=worker.Completion.ContinueWith(t=>context.API.LogException(nameof(Main),"Native worker shutdown failed",t.Exception!.GetBaseException()),CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
         }
     }

@@ -48,7 +48,7 @@ internal sealed class RecentWindows : IDisposable
     {
         if(monitor==0)return null;
         var eligible=candidates.Where(w=>w.Monitor?.Handle==monitor && !w.Minimized && !w.Lost &&
-            w.CurrentDesktop!=false && w.Key.Started>0).GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
+            w.CurrentDesktop!=false && !w.Restricted && w.Key.Started>0).GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
         foreach(var key in history.ForMonitor(monitor))
         {
             if(!eligible.TryGetValue(key,out var w))continue;
@@ -62,6 +62,11 @@ internal sealed class RecentWindows : IDisposable
     public int HookCount => (foregroundHook!=0?1:0)+(destroyHook!=0?1:0);
     public bool IsRecent(Identity k) => history.IsRecent(FocusKey.From(k));
 
+    public OpenWindow? LastActive(IReadOnlyList<OpenWindow> windows)
+    {
+        var byIdentity=windows.GroupBy(w=>FocusKey.From(w.Key)).ToDictionary(g=>g.Key,g=>g.First());
+        return history.MostRecent().Where(byIdentity.ContainsKey).Select(k=>byIdentity[k]).FirstOrDefault();
+    }
     public OpenWindow? Previous(IReadOnlyList<OpenWindow> windows)
     {
         var active=Native.GetForegroundWindow();

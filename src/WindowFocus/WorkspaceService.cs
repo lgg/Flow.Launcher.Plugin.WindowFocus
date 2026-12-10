@@ -19,7 +19,7 @@ internal sealed class WorkspaceInventory
         State=state;Windows=windows;Displays=displays;
         byId=state.Profiles.ToDictionary(p=>p.Id);
         byBinding=state.Profiles.Where(p=>p.Binding is not null).ToDictionary(p=>p.Binding!);
-        ignored=windows.Where(w=>WorkspaceMatching.IsIgnored(state.IgnoreRules,w.Key,w.Path??w.App,w.WindowClass,w.Title)).Select(w=>w.Key).ToHashSet();
+        ignored=windows.Where(w=>w.Local?.Ignored==true||WorkspaceMatching.IsIgnored(state.IgnoreRules,w.Key,w.Path??w.App,w.WindowClass,w.Title)).Select(w=>w.Key).ToHashSet();
         ignoredBindings=windows.Where(w=>Ignored(w)&&w.Key.Marker>0).Select(w=>w.Key.RecordKey).ToHashSet(StringComparer.Ordinal);
         reviewed=state.Acknowledged.ToHashSet(StringComparer.Ordinal);
         assigned=state.Presets.SelectMany(p=>p.Layouts).SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
@@ -41,7 +41,7 @@ internal sealed class WorkspaceInventory
     public WorkspaceInventory WithState(WorkspaceState state)=>new(state,Windows,Displays);
 }
 internal sealed record PresetBundle(int Schema,WorkspacePreset Preset,List<DurableProfile> Profiles,List<DisplayReference> Displays);
-internal sealed partial class WorkspaceService(Profiles profiles,DesktopService desktops,Func<(IReadOnlyList<OpenWindow> Windows,IReadOnlyList<Monitor> Monitors)> refresh)
+internal sealed partial class WorkspaceService(Profiles profiles,DesktopService desktops,Func<(IReadOnlyList<OpenWindow> Windows,IReadOnlyList<Monitor> Monitors)> refresh,ObservedWindows observations)
 {
     public WorkspaceInventory Read()
     {
@@ -139,6 +139,32 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         Draft(preset,0,data.Displays);
         return preset;
     }
+    private OpenWindow ObserveCurrent(OpenWindow candidate,bool allowIgnored=false)
+    {
+        var data=Read();
+        var live=data.Windows.FirstOrDefault(w=>w.ObservationId!=Guid.Empty&&w.ObservationId==candidate.ObservationId&&w.Key.SameWindow(candidate.Key));
+        if(live is null||!allowIgnored&&data.Ignored(live))
+            throw new InvalidOperationException("The selected window changed or is ignored. Refresh.");
+        return live;
+    }
+    public Profile LocalNameDetails(OpenWindow candidate)
+    {
+        var live=ObserveCurrent(candidate);
+        return live.Local?.Details??profiles.Get(live.Key);
+    }
+    public void NameLocal(OpenWindow candidate,string alias,string group)
+    {
+        var live=ObserveCurrent(candidate);
+        var details=new Profile(alias.Trim(),group.Trim(),LocalNameDetails(live).Favorite);
+        if(details.Alias.Length>120||details.Group.Length>120)throw new InvalidOperationException("Name and group must be at most 120 characters.");
+        var existing=profiles.ReadWorkspace().Profiles.FirstOrDefault(p=>live.Key.Marker>0&&p.Binding==live.Key.RecordKey);
+        if(existing is not null)
+        {
+            RenameProfile(existing.Id,details.Alias,details.Group);
+            observations.Edit(live.ObservationId,live.Key,x=>x with{Details=null});
+        }
+        else observations.Edit(live.ObservationId,live.Key,x=>x with{Details=details});
+    }
     public Guid Name(OpenWindow window,string alias,string group)
     {
         var live=Current(window);
@@ -153,6 +179,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             if(index<0){WorkspaceMatching.ResetBindingState(state,id,null,bound.Key.RecordKey);state.Profiles.Add(profile);}
             else state.Profiles[index]=profile;
         });
+        observations.Edit(live.ObservationId,live.Key,x=>x with{Details=null});
         return id;
     }
     public void RenameProfile(Guid id,string alias,string group)
@@ -197,13 +224,18 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     {
         // Broad rules change settings only; even an elevated window can be excluded
         // without attempting to write a marker to its HWND.
-        var live=kind==IgnoreKind.LiveWindow?Current(candidate):Read().Windows.FirstOrDefault(w=>
+        var live=kind==IgnoreKind.LiveWindow?ObserveCurrent(candidate):Read().Windows.FirstOrDefault(w=>
             w.Key.SameWindow(candidate.Key)&&w.Key.Marker==candidate.Key.Marker&&
             w.Title==candidate.Title&&w.WindowClass==candidate.WindowClass&&
             string.Equals(w.Path??w.App,candidate.Path??candidate.App,StringComparison.OrdinalIgnoreCase))
             ??throw new InvalidOperationException("The selected window changed. Refresh.");
+        if(kind==IgnoreKind.LiveWindow&&live.Key.Marker==0)
+        {
+            observations.Edit(live.ObservationId,live.Key,x=>x with{Ignored=true});
+            return;
+        }
         string value=kind switch{
-            IgnoreKind.LiveWindow=>WindowActions.Bind(live).Key.RecordKey,
+            IgnoreKind.LiveWindow=>live.Key.RecordKey,
             IgnoreKind.Application=>live.Path??live.App,
             IgnoreKind.Class=>live.WindowClass,
             IgnoreKind.TitlePattern=>pattern??throw new InvalidOperationException("Enter a title pattern."),
@@ -216,18 +248,18 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     }
     public void RestoreIgnored(OpenWindow candidate,IReadOnlyList<Guid> expectedRules)
     {
+        var live=ObserveCurrent(candidate,true);
         var data=Read();
-        var live=data.Windows.FirstOrDefault(w=>w.Key.SameWindow(candidate.Key)&&
-            (candidate.Key.Marker==0?w.Title==candidate.Title:w.Key.Marker==candidate.Key.Marker));
-        if(live is null)throw new InvalidOperationException("The selected window changed. Refresh.");
+        live=data.Windows.FirstOrDefault(w=>w.ObservationId==live.ObservationId)??throw new InvalidOperationException("The selected window changed. Refresh.");
         var rules=data.MatchingRules(live);
-        if(rules.Count==0||!rules.Select(r=>r.Id).ToHashSet().SetEquals(expectedRules))
+        if((rules.Count==0&&live.Local?.Ignored!=true)||!rules.Select(r=>r.Id).ToHashSet().SetEquals(expectedRules))
             throw new InvalidOperationException("The matching ignore rules changed. Refresh and review them.");
-        profiles.EditWorkspace(state=>{
+        if(rules.Count>0)profiles.EditWorkspace(state=>{
             if(rules.Any(rule=>!state.IgnoreRules.Contains(rule)))
                 throw new InvalidOperationException("The ignore rules changed. Refresh.");
             state.IgnoreRules.RemoveAll(r=>expectedRules.Contains(r.Id));
         });
+        if(live.Local?.Ignored==true)observations.Edit(live.ObservationId,live.Key,x=>x with{Ignored=false});
     }
     public void SetRule(IgnoreRule rule)=>profiles.EditWorkspace(state=>{
         int index=state.IgnoreRules.FindIndex(r=>r.Id==rule.Id);

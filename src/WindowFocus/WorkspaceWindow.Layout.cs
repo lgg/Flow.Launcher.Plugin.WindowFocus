@@ -69,7 +69,7 @@ internal sealed partial class WorkspaceWindow
     {
         var actions=new WrapPanel{Margin=new Thickness(0,3,0,4)};parent.Children.Add(actions);return actions;
     }
-    private void Top(UIElement element){DockPanel.SetDock(element,Dock.Top);left.Children.Add(element);}
+    private void DockAtTop(UIElement element){DockPanel.SetDock(element,Dock.Top);left.Children.Add(element);}
     private void RenderShell()
     {
         ResizeShell();pageHeader.Children.Clear();mapTools.Children.Clear();left.Children.Clear();
@@ -131,7 +131,7 @@ internal sealed partial class WorkspaceWindow
     }
     private void RenderPresetList()
     {
-        var head=new StackPanel();Label(head,"Your layouts",17);Hint(head,"Select a layout to view its actions.");Top(head);
+        var head=new StackPanel();Label(head,"Your layouts",17);Hint(head,"Select a layout to view its actions.");DockAtTop(head);
         var presets=new ListBox{HorizontalContentAlignment=HorizontalAlignment.Stretch};
         var options=LayoutOptions();
         foreach(var preset in options)
@@ -151,14 +151,14 @@ internal sealed partial class WorkspaceWindow
         Detach(filter);Detach(windows);Detach(inventoryCount);
         var head=new StackPanel();Label(head,view=="Workspace"?"Windows":view=="Ignored"?"Excluded windows":"Window inventory",17);
         if(view=="Workspace")Hint(head,"Drag to a zone or select a window.");
-        Top(head);
-        var searchLabel=new TextBlock{Text="Search windows",FontSize=12,Margin=new Thickness(0,4,0,0)};searchLabel.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");Top(searchLabel);
-        filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip="Search by name, app or status";Top(filter);
-        var filters=new StackPanel();Top(filters);
+        DockAtTop(head);
+        var searchLabel=new TextBlock{Text="Search windows",FontSize=12,Margin=new Thickness(0,4,0,0)};searchLabel.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");DockAtTop(searchLabel);
+        filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip="Search by name, app or status";DockAtTop(filter);
+        var filters=new StackPanel();DockAtTop(filters);
         if(view is "Workspace" or "Windows")
             Choice(filters,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted"},inventoryFilter,next=>{inventoryFilter=next;RenderInventory();return Task.CompletedTask;});
         if(view!="Workspace")Choice(filters,"Sort by",new[]{"Name","Application","Monitor","Status"},inventorySort,next=>{inventorySort=next;RenderInventory();return Task.CompletedTask;});
-        inventoryCount.Margin=new Thickness(0,5,0,7);inventoryCount.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");Top(inventoryCount);
+        inventoryCount.Margin=new Thickness(0,5,0,7);inventoryCount.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");DockAtTop(inventoryCount);
         left.Children.Add(windows);
     }
     private void RenderPresetDetails()

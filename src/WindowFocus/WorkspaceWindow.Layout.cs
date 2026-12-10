@@ -161,7 +161,7 @@ internal sealed partial class WorkspaceWindow
         filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip=TileTip("Search by name, app or status");DockAtTop(filter);
         var filters=new StackPanel();DockAtTop(filters);
         if(view is "Workspace" or "Windows")
-            Choice(filters,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted","Ignored"},inventoryFilter,next=>{inventoryFilter=next;RenderInventory();return Task.CompletedTask;});
+            Choice(filters,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Read-only","Ignored"},inventoryFilter,next=>{inventoryFilter=next;RenderInventory();return Task.CompletedTask;});
         if(view!="Workspace")Choice(filters,"Sort by",new[]{"Name","Application","Monitor","Status"},inventorySort,next=>{inventorySort=next;RenderInventory();return Task.CompletedTask;});
         inventoryCount.Margin=new Thickness(0,5,0,7);inventoryCount.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");DockAtTop(inventoryCount);
         left.Children.Add(windows);
@@ -193,7 +193,7 @@ internal sealed partial class WorkspaceWindow
         bool eligible=row.Live is { } live&&!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0;
         Add(right,"Rename",RenameSelected,CanRename(row),primary:true);
         if(row.Live is { } local&&(local.Restricted||local.Key.Started<=0))
-            Hint(right,"Read-only window · Local name and ignore are available. Moving or focusing is restricted by Windows.");
+            Hint(right,"Local name and ignore are available. Window control is restricted. Without a verified marker, these local changes last while this window is observed in the current plugin session.");
         Add(right,"Focus window",FocusSelected,eligible&&row.Live?.CurrentDesktop==true);
         Label(right,"Profile",16);
         Add(right,"Bind / rebind",BindSelected,row.Profile is not null);

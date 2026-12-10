@@ -64,7 +64,8 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     }
     public WorkspacePreset AssignNew(OpenWindow window,string alias,string group,WorkspacePreset preset,long baseRevision,Guid destination,IReadOnlyList<DisplayReference> displays)
     {
-        var bound=WindowActions.Bind(Current(window));
+        var live=Current(window);
+        var bound=WindowActions.Bind(live);
         WorkspacePreset? result=null;
         profiles.EditWorkspace(state=>{
             if(state.Profiles.Any(p=>p.Binding==bound.Key.RecordKey))throw new InvalidOperationException("This window already has a profile. Refresh the inventory.");
@@ -75,6 +76,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             SetDraft(state,next,baseRevision,displays);
             result=next;
         });
+        if(live.ObservationId!=Guid.Empty)observations.Edit(live.ObservationId,live.Key,x=>x with{Details=null});
         return result??throw new InvalidOperationException("Assignment was not saved.");
     }
     public WorkspacePreset Save(WorkspaceDraft draft)

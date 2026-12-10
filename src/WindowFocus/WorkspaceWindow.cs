@@ -231,7 +231,7 @@ internal sealed partial class WorkspaceWindow : Window
             if(w.CurrentDesktop!=true)states.Add("Other / unknown desktop");
             bool show=inventoryFilter switch{"Ignored"=>ignored,"Inbox"=>!ignored&&(data.New(w)||!named||late.Contains(w.Key.RecordKey)),"Named"=>!ignored&&named,
                 "Unnamed"=>!ignored&&!named,"New"=>!ignored&&data.New(w),"Assigned"=>!ignored&&assigned,"Unassigned"=>!ignored&&!assigned,
-                "Restricted"=>!ignored&&(w.Restricted||w.Key.Started<=0),"Unavailable" or "Needs matching"=>false,_=>!ignored};
+                "Read-only"=>!ignored&&(w.Restricted||w.Key.Started<=0),"Unavailable" or "Needs matching"=>false,_=>!ignored};
             if(!show)continue;
             rows.Add(new(w,profile,named?details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(details.Group.Length>0?" · "+details.Group:"")));
         }

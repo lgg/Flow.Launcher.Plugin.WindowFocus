@@ -422,7 +422,18 @@ public static class Program
                 var firstRect=Position(hwnd);var secondRect=Position(secondHwnd);
                 Assert(Math.Abs(firstRect.Left-secondRect.Left)<=8&&Math.Abs(firstRect.Top-secondRect.Top)<=8,"Real stack members share one target rectangle");
                 Assert(Above(hwnd,secondHwnd),"Saved active stack member is above the inactive member");
+                var firstBinding=(string)Property(Property(FindLive(hwnd),"Key"),"RecordKey");
+                var stackBindings=new[]{firstBinding,(string)Property(Property(FindLive(secondHwnd),"Key"),"RecordKey")};
+                var repeatedApply=Call("Apply",stackPresetId,stackRevision,CancellationToken.None)!;
+                Assert((bool)Property(repeatedApply,"Complete"),"Reapplying already placed stack succeeds");
+                var beforeSwitchUndo=Property(Call("State")!,"Undo");
+                var beforeSwitchEntries=beforeSwitchUndo is null?Array.Empty<object>():Items(beforeSwitchUndo,"Windows").ToArray();
                 Call("Stack",1,null,(Guid?)zoneId);
+                var afterSwitchUndo=Property(Call("State")!,"Undo");
+                var afterSwitchEntries=Items(afterSwitchUndo,"Windows").ToArray();
+                Assert(stackBindings.All(key=>afterSwitchEntries.Count(x=>(string)Property(x,"Binding")==key)==1),"Stack navigation journals both real members even after an already placed Apply");
+                Assert(beforeSwitchEntries.All(old=>afterSwitchEntries.Any(current=>Equals(current,old))),"Stack navigation preserves existing original snapshots");
+                if(beforeSwitchUndo is not null)Assert(Equals(Property(beforeSwitchUndo,"Created"),Property(afterSwitchUndo,"Created")),"Stack navigation keeps original Undo expiry");
                 Assert(Above(secondHwnd,hwnd),"Stack navigation raises selected member without moving either rectangle");
                 Assert(Position(hwnd)==firstRect&&Position(secondHwnd)==secondRect,"Stack navigation leaves real geometry unchanged");
                 Call("Stack",1,Property(FindLive(hwnd),"Key"),null);
@@ -463,8 +474,14 @@ public static class Program
                 try{Call("ApplyLate",staleLate,true);}
                 catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){staleRejected=true;}
                 Assert(staleRejected&&Position(secondHwnd)==lateBefore,"Stale approval from same preset revision cannot move a real window");
+                var beforeLateUndo=Property(Call("State")!,"Undo");
+                var beforeLateEntries=beforeLateUndo is null?Array.Empty<object>():Items(beforeLateUndo,"Windows").ToArray();
                 var lateReport=Call("ApplyLate",freshLate,true)!;
                 Assert((bool)Property(lateReport,"Complete"),"Fresh approval places real late fixture");
+                var lateUndo=Property(Call("State")!,"Undo");
+                var lateEntries=Items(lateUndo,"Windows").ToArray();
+                Assert(stackBindings.All(key=>lateEntries.Count(x=>(string)Property(x,"Binding")==key)==1),"Late placement journals its real target and affected stack neighbor");
+                Assert(beforeLateEntries.All(old=>lateEntries.Any(current=>Equals(current,old))),"Late placement preserves earlier Apply originals");
                 Assert(Math.Abs(Position(secondHwnd).Left-firstRect.Left)<=8&&Math.Abs(Position(secondHwnd).Top-firstRect.Top)<=8&&Above(hwnd,secondHwnd),"Late member enters its zone beneath the already placed live member");
                 Call("Unbind",profileId);
                 Call("Bind",profileId,FindLive(secondHwnd));

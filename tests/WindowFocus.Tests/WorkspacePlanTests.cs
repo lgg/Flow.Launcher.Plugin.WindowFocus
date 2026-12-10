@@ -112,6 +112,8 @@ internal static class WorkspacePlanTests
         var continuation=new Fake(bounds,third);
         var baseline=continuation.Capture(plan.Placements[0]);
         var oldUndo=new WorkspaceUndo(now.AddHours(-1),new(){baseline});
+        var allSnapshots=WorkspaceRecovery.CaptureMissing(null,plan.Placements,continuation);
+        assert(allSnapshots.Count==2&&WorkspaceRecovery.Extend(null,allSnapshots,now)!.Windows.Count==2,"A continuation after no-op Apply can create recovery for all affected members");
         var missingSnapshots=WorkspaceRecovery.CaptureMissing(oldUndo,plan.Placements,continuation);
         assert(missingSnapshots.Count==1&&missingSnapshots[0].Binding!=baseline.Binding,"Continuation captures only members missing from original recovery");
         var extended=WorkspaceRecovery.Extend(oldUndo,missingSnapshots.Append(baseline with{Bounds=work}),now)!;

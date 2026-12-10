@@ -43,14 +43,14 @@ internal sealed partial class WorkspaceService
         }
         void Persist(IReadOnlyList<PlacementSnapshot> snapshots)
         {
-            var merged=WorkspaceRecovery.Extend(original,passive.Concat(snapshots),now);
+            var merged=WorkspaceRecovery.Extend(original,snapshots,now);
             profiles.EditWorkspace(s=>{
                 if(!began)RecordAttempt(s);
                 if(preset.Undo)s.Undo=merged;
             });
             began=true;
         }
-        var report=WorkspaceExecution.Apply(new(new[]{target with{Raise=false}},Array.Empty<LayoutNotice>()),adapter,Persist,CancellationToken.None);
+        var report=WorkspaceExecution.Apply(new(new[]{target with{Raise=false}},Array.Empty<LayoutNotice>()),adapter,Persist,CancellationToken.None,passive:passive);
         profiles.EditWorkspace(s=>{
             if(!began)RecordAttempt(s);
             if(!report.Complete)s.Partial=true;
@@ -62,6 +62,7 @@ internal sealed partial class WorkspaceService
     {
         public PlacementSnapshot Capture(LayoutPlacement placement)=>native.Capture(placement);
         public bool Changed(PlacementSnapshot before)=>native.Changed(before);
+        public bool IsRestored(PlacementSnapshot before)=>native.IsRestored(before);
         public void Restore(PlacementSnapshot before)=>native.Restore(before);
         public void Move(LayoutPlacement placement)
         {

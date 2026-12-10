@@ -76,12 +76,12 @@ internal static class WorkspacePlanTests
         var adapter=new Fake(bounds,second);
         var saved=new List<PlacementSnapshot>();
         var report=WorkspaceExecution.Apply(plan,adapter,s=>saved=s.ToList(),CancellationToken.None);
-        assert(!report.Complete&&report.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Partial failure does not block independent placement; undo tracks changed windows");
+        assert(!report.Complete&&report.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==2,"Partial failure does not block independent placement; undo retains complete original ordering baseline");
         assert(WorkspaceExecution.Undo(saved,adapter,s=>saved=s.ToList()).Count==0&&saved.Count==0,"Undo consumes verified snapshot");
         using var midCancel=new CancellationTokenSource();
         var moved=new Fake(bounds,third,midCancel);
         var partial=WorkspaceExecution.Apply(plan,moved,s=>saved=s.ToList(),midCancel.Token);
-        assert(partial.Canceled&&partial.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Mid-apply cancellation keeps only the changed window snapshot");
+        assert(partial.Canceled&&partial.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==2,"Mid-apply cancellation preserves original ordering baseline");
         using var sideEffectCancel=new CancellationTokenSource();
         var sideEffect=new Fake(bounds,third,sideEffectCancel,first);
         int writes=0;
@@ -126,14 +126,29 @@ internal static class WorkspacePlanTests
         var pending=saved.ToArray();
         int attempts=0;
         var errors=WorkspaceExecution.Undo(pending,recovery,_=>{attempts++;throw new UnauthorizedAccessException("Fixture write failure");});
-        assert(errors.Count==1&&errors[0].Contains("recovery state")&&attempts==1&&recovery.Changed(pending[1]),"Undo stops immediately when persisting progress fails");
+        assert(errors.Count==1&&errors[0].Contains("recovery state")&&attempts==1&&pending.All(recovery.Changed)&&recovery.Restores==0,"Undo preflight write failure prevents every native restore");
+        int finalWrites=0;
+        var finalFailure=WorkspaceExecution.Undo(pending,recovery,s=>{
+            if(++finalWrites==2)throw new UnauthorizedAccessException("Fixture final write failure");
+            saved=s.ToList();
+        });
+        assert(finalFailure.Count==1&&finalFailure[0].Contains("recovery state")&&saved.Count==2&&!pending.Any(recovery.Changed),"Failed final persistence retains the complete durable batch");
         int restoredBefore=recovery.Restores;
-        assert(WorkspaceExecution.Undo(pending,recovery,s=>saved=s.ToList()).Count==0&&saved.Count==0&&recovery.Restores==restoredBefore+1,"Retry consumes already restored write-ahead snapshot without another native move");
+        assert(WorkspaceExecution.Undo(pending,recovery,s=>saved=s.ToList()).Count==0&&saved.Count==0&&recovery.Restores==restoredBefore,"Retry consumes already restored write-ahead snapshots without another native move");
+        var indirect=new Fake(bounds,third,restoreSideEffect:second);
+        WorkspaceExecution.Apply(plan,indirect,s=>saved=s.ToList(),CancellationToken.None);
+        var indirectOriginals=saved.ToArray();
+        var indirectErrors=WorkspaceExecution.Undo(indirectOriginals,indirect,s=>saved=s.ToList());
+        assert(indirectErrors.Count==1&&saved.Count==1&&saved[0].Binding==second.RecordKey,"Final Undo verification retains an earlier member changed by a later restore");
+        var passiveAdapter=new Fake(bounds,third,sideEffect:first);
+        var passiveOriginal=passiveAdapter.Capture(plan.Placements[1]);
+        WorkspaceExecution.Apply(one,passiveAdapter,s=>saved=s.ToList(),CancellationToken.None,passive:new[]{passiveOriginal});
+        assert(saved.Count==2&&saved.Contains(passiveOriginal),"Passive member participates in the same durable baseline and final comparison");
         using var cancel=new CancellationTokenSource();
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
     }
-    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null):IWorkspacePlacement
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
         public int Restores {get;private set;}
@@ -146,6 +161,10 @@ internal static class WorkspacePlanTests
             cancelAfterMove?.Cancel();
         }
         public bool Changed(PlacementSnapshot s)=>changed.Contains(s.Binding);
-        public void Restore(PlacementSnapshot s){Restores++;changed.Remove(s.Binding);}
+        public void Restore(PlacementSnapshot s)
+        {
+            Restores++;changed.Remove(s.Binding);
+            if(restoreSideEffect is not null&&s.Binding!=restoreSideEffect.RecordKey)changed.Add(restoreSideEffect.RecordKey);
+        }
     }
 }

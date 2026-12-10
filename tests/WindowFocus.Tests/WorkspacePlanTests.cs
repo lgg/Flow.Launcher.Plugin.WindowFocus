@@ -139,7 +139,12 @@ internal static class WorkspacePlanTests
         WorkspaceExecution.Apply(plan,indirect,s=>saved=s.ToList(),CancellationToken.None);
         var indirectOriginals=saved.ToArray();
         var indirectErrors=WorkspaceExecution.Undo(indirectOriginals,indirect,s=>saved=s.ToList());
-        assert(indirectErrors.Count==1&&saved.Count==1&&saved[0].Binding==second.RecordKey,"Final Undo verification retains an earlier member changed by a later restore");
+        assert(indirectErrors.Count==1&&saved.SequenceEqual(indirectOriginals),"Partial Undo retains the entire baseline for a dependent retry");
+        int indirectRestores=indirect.Restores;
+        assert(WorkspaceExecution.Undo(saved,indirect,s=>saved=s.ToList()).Count==0&&saved.Count==0&&indirect.Restores==indirectRestores+1,"Retry verifies the full batch and skips an already restored member");
+        var invalidated=new Fake(bounds,third,invalidFinal:second);
+        var invalidReport=WorkspaceExecution.Apply(plan,invalidated,s=>saved=s.ToList(),CancellationToken.None);
+        assert(!invalidReport.Complete&&invalidReport.Results.Any(r=>r.ProfileId==b.Id&&r.Reason!.StartsWith("Final placement verification failed:"))&&saved.Count==2,"A later action invalidating an earlier placement reports failure and retains the original baseline");
         var noOp=new Fake(bounds,third,skipMove:true);
         WorkspaceExecution.Apply(plan,noOp,s=>saved=s.ToList(),CancellationToken.None);
         assert(saved.Count==0,"Completely unchanged Apply does not create recovery");
@@ -151,7 +156,7 @@ internal static class WorkspacePlanTests
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
     }
-    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null,bool skipMove=false):IWorkspacePlacement
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null,bool skipMove=false,Identity? invalidFinal=null):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
         public int Restores {get;private set;}
@@ -162,6 +167,10 @@ internal static class WorkspacePlanTests
             if(!skipMove)changed.Add(p.Key.RecordKey);
             if(sideEffect is not null)changed.Add(sideEffect.RecordKey);
             cancelAfterMove?.Cancel();
+        }
+        public void VerifyPlacement(LayoutPlacement p)
+        {
+            if(p.Key==invalidFinal)throw new InvalidOperationException("Fixture placement changed after move.");
         }
         public bool Changed(PlacementSnapshot s)=>changed.Contains(s.Binding);
         public void Restore(PlacementSnapshot s)

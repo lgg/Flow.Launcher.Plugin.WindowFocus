@@ -87,6 +87,31 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         Position(placement.Key,placement.MonitorId,placement.Target,false);
         if(placement.Raise)Raise(placement.Key,placement.Peers);
     }
+    public void VerifyPlacement(LayoutPlacement placement)
+    {
+        if(placement.Minimize)
+        {
+            var monitor=RequireMonitor(placement.MonitorId);
+            var h=Require(placement.Key);
+            if(!Native.IsIconic(h)||Native.MonitorFromWindow(h,2)!=monitor.Handle)
+                throw new InvalidOperationException("The window is no longer minimized on its planned monitor.");
+            return;
+        }
+        VerifyZoneMember(placement);
+        if(!placement.Raise)return;
+        var peers=(placement.Peers??Array.Empty<Identity>()).Where(WindowIdentity.IsAlive).ToArray();
+        foreach(var peer in peers)RequireStackBand(placement.Key,peer);
+        var handles=peers.Select(p=>p.Handle).ToHashSet();
+        var cursor=placement.Key.Handle;
+        for(int i=0;i<10000;i++)
+        {
+            cursor=Native.GetWindow(cursor,3);
+            if(cursor==0){Require(placement.Key);return;}
+            if(handles.Contains(cursor)&&peers.Any(p=>p.Handle==cursor&&WindowIdentity.IsAlive(p)))
+                throw new InvalidOperationException("A planned stack predecessor is above its intended member.");
+        }
+        throw new InvalidOperationException("Final stack order could not be verified.");
+    }
     private void Show(Identity key,int command,Func<bool> success)
     {
         var h=Require(key);

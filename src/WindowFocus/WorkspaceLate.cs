@@ -61,6 +61,17 @@ internal sealed partial class WorkspaceService
     private sealed class LateAdapter(WorkspaceNative native,LayoutPlacement? active):IWorkspacePlacement
     {
         public PlacementSnapshot Capture(LayoutPlacement placement)=>native.Capture(placement);
+        public void VerifyPlacement(LayoutPlacement placement)
+        {
+            native.VerifyPlacement(placement);
+            if(active is not null)
+            {
+                native.VerifyZoneMember(active);
+                native.RequireStackBand(placement.Key,active.Key);
+                if(Native.GetWindow(placement.Key.Handle,3)!=active.Key.Handle)
+                    throw new InvalidOperationException("The late window is no longer directly beneath the active member.");
+            }
+        }
         public bool Changed(PlacementSnapshot before)=>native.Changed(before);
         public bool IsRestored(PlacementSnapshot before)=>native.IsRestored(before);
         public void Restore(PlacementSnapshot before)=>native.Restore(before);

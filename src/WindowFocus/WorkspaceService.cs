@@ -263,7 +263,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         }
         var report=WorkspaceExecution.Apply(plan,adapter,Persist,token,FocusAfterMoves);
         if(report.Canceled&&!began)return report;
-        var applied=report.Results.Where(r=>r.Status=="Applied").Select(r=>r.ProfileId).ToHashSet();
+        var applied=report.Results.GroupBy(r=>r.ProfileId).Where(g=>g.All(r=>r.Status=="Applied")).Select(g=>g.Key).ToHashSet();
         profiles.EditWorkspace(state=>{
             if(!began){ClearActive(state);state.Undo=null;}
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;

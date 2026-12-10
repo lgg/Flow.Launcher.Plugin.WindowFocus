@@ -195,19 +195,18 @@ internal static class WorkspaceExecution
         if(!canceled&&finish?.Invoke(results) is { } finalResult)results.Add(finalResult);
         // Later stack moves may affect the z-order of earlier members. Compare all
         // captured windows only after the complete layout has been placed.
-        var changed=new List<PlacementSnapshot>();
+        bool anyChanged=false;
         foreach(var (placement,before) in originals)
         {
-            try{if(native.Changed(before))changed.Add(before);}
+            try{anyChanged|=native.Changed(before);}
             catch(Exception ex) when(IsExpected(ex))
             {
-                changed.Add(before);
+                anyChanged=true;
                 results.Add(new(placement.ProfileId,"Failed","Could not verify original window after placement: "+ex.Message));
             }
         }
         // Unchanged members are part of the original ordering baseline. A subsequent
         // stack switch must not replace their original state with a later snapshot.
-        bool anyChanged=changed.Count>0;
         foreach(var snapshot in passive??Array.Empty<PlacementSnapshot>())
         {
             try{anyChanged|=native.Changed(snapshot);}

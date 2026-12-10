@@ -140,7 +140,10 @@ internal static class WorkspacePlanTests
         var indirectOriginals=saved.ToArray();
         var indirectErrors=WorkspaceExecution.Undo(indirectOriginals,indirect,s=>saved=s.ToList());
         assert(indirectErrors.Count==1&&saved.Count==1&&saved[0].Binding==second.RecordKey,"Final Undo verification retains an earlier member changed by a later restore");
-        var passiveAdapter=new Fake(bounds,third,sideEffect:first);
+        var noOp=new Fake(bounds,third,skipMove:true);
+        WorkspaceExecution.Apply(plan,noOp,s=>saved=s.ToList(),CancellationToken.None);
+        assert(saved.Count==0,"Completely unchanged Apply does not create recovery");
+        var passiveAdapter=new Fake(bounds,third,sideEffect:first,skipMove:true);
         var passiveOriginal=passiveAdapter.Capture(plan.Placements[1]);
         WorkspaceExecution.Apply(one,passiveAdapter,s=>saved=s.ToList(),CancellationToken.None,passive:new[]{passiveOriginal});
         assert(saved.Count==2&&saved.Contains(passiveOriginal),"Passive member participates in the same durable baseline and final comparison");
@@ -148,7 +151,7 @@ internal static class WorkspacePlanTests
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");
     }
-    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null):IWorkspacePlacement
+    private sealed class Fake(Area bounds,Identity fail,CancellationTokenSource? cancelAfterMove=null,Identity? sideEffect=null,Identity? restoreSideEffect=null,bool skipMove=false):IWorkspacePlacement
     {
         private readonly HashSet<string> changed=new();
         public int Restores {get;private set;}
@@ -156,7 +159,7 @@ internal static class WorkspacePlanTests
         public void Move(LayoutPlacement p)
         {
             if(p.Key==fail)throw new InvalidOperationException("Fixture refused move.");
-            changed.Add(p.Key.RecordKey);
+            if(!skipMove)changed.Add(p.Key.RecordKey);
             if(sideEffect is not null)changed.Add(sideEffect.RecordKey);
             cancelAfterMove?.Cancel();
         }

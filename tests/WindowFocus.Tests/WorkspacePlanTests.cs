@@ -151,7 +151,7 @@ internal static class WorkspacePlanTests
         assert(WorkspaceExecution.Undo(saved,cancelingRestore,s=>saved=s.ToList()).Count==0&&saved.Count==0&&cancelingRestore.Restores==2,"Canceled Undo resumes without redundant native movement");
         var invalidated=new Fake(bounds,third,invalidFinal:second);
         var invalidReport=WorkspaceExecution.Apply(plan,invalidated,s=>saved=s.ToList(),CancellationToken.None);
-        assert(!invalidReport.Complete&&invalidReport.Results.Any(r=>r.ProfileId==b.Id&&r.Reason!.StartsWith("Final placement verification failed:"))&&saved.Count==2,"A later action invalidating an earlier placement reports failure and retains the original baseline");
+        assert(!invalidReport.Complete&&invalidReport.Results.Any(r=>r.ProfileId==b.Id&&r.Status=="Failed"&&r.Reason?.StartsWith("Final placement verification failed:",StringComparison.Ordinal)==true)&&saved.Count==2,"A later action invalidating an earlier placement reports failure and retains the original baseline");
         var noOp=new Fake(bounds,third,skipMove:true);
         WorkspaceExecution.Apply(plan,noOp,s=>saved=s.ToList(),CancellationToken.None);
         assert(saved.Count==0,"Completely unchanged Apply does not create recovery");

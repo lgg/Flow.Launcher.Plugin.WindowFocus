@@ -414,8 +414,8 @@ internal sealed partial class WorkspaceWindow
     private async Task IgnoreByRule(InventoryRow row)
     {
         var live=row.Live??throw new InvalidOperationException("Select a live window.");
-        var kinds=Enum.GetValues<IgnoreKind>();
-        int index=Pick("Ignore window","Choose rule scope. All matching windows will be excluded from normal search and layout execution.",kinds.Select(k=>k.ToString()).ToArray());
+        var kinds=Enum.GetValues<IgnoreKind>().Where(k=>k!=IgnoreKind.LiveWindow||CanAct(row)).ToArray();
+        int index=Pick("Ignore window","Choose rule scope. All matching windows will be excluded from normal search and layout execution.",kinds.Select(k=>k switch{IgnoreKind.LiveWindow=>"This window only",IgnoreKind.Application=>"Application",IgnoreKind.Class=>"Window class",_=>"Title pattern"}).ToArray());
         if(index<0)return;
         string? pattern=null;
         if(kinds[index]==IgnoreKind.TitlePattern)

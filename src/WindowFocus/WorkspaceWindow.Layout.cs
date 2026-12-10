@@ -202,7 +202,7 @@ internal sealed partial class WorkspaceWindow
         else
         {
             Add(right,"Ignore this window",()=>IgnoreOne(row),eligible);
-            Add(right,"Ignore by rule…",IgnoreSelected,eligible);
+            Add(right,"Ignore by rule…",IgnoreSelected,row.Live is not null);
         }
         if(view=="Inbox")Add(right,"Approve late window",ApproveLate,row.Live is not null&&WorkspaceService.Suggestions(data).Any(s=>s.Key==row.Live.Key));
         Add(right,"Open layout editor",()=>{Navigate("Workspace");return Task.CompletedTask;});

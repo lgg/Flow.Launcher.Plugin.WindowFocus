@@ -281,7 +281,7 @@ internal sealed partial class WorkspaceWindow : Window
             Item("Rename",()=>RenameRow(row),CanRename(row));
             Item("Focus window",()=>FocusRow(row),CanAct(row)&&row.Live?.CurrentDesktop==true);
             Item("Ignore this window",()=>IgnoreOne(row),CanAct(row));
-            Item("Ignore by rule…",()=>IgnoreByRule(row),CanAct(row));
+            Item("Ignore by rule…",()=>IgnoreByRule(row),row.Live is not null);
             if(view=="Workspace"&&Current is not null&&!showLive)
                 Item("Assign to selected zone",()=>zoneId is { } destination?Assign(row,destination):throw new InvalidOperationException("Select a zone on the map first."),CanAct(row)||row.Live is null&&row.Profile is not null);
         }
@@ -402,7 +402,7 @@ internal sealed partial class WorkspaceWindow : Window
             foreach(var zone in layout.Zones)
             {
                 var panel=new Grid{ClipToBounds=true};
-                var names=zone.Stack.Count==0?"Empty zone":string.Join("\n",zone.Stack.OrderByDescending(id=>id==zone.Active).Select(id=>(id==zone.Active?"● ":"")+ProfileLabel(id)+(Available(id)?"":" (unavailable)")));
+                var names=zone.Stack.Count==0?"Empty zone":string.Join("\n",zone.Stack.OrderByDescending(id=>id==zone.Active).Select(id=>(id==zone.Active?"● ":"")+ProfileLabel(id)+(data.Profile(id) is {Details.Group.Length:>0} grouped?" · "+grouped.Details.Group:"")+(Available(id)?"":" (unavailable)")));
                 Guid? activeId=zone.Stack.Count==0?null:zone.Active??zone.Stack[^1];
                 var profile=activeId is { } id?data.Profile(id):null;
                 string compact=activeId is { } active?ProfileLabel(active):"+ Drop window";

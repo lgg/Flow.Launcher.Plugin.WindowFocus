@@ -345,14 +345,14 @@ public static class Program
                 Assert(Execute(RunQuery("windows").Single()),"Open Windows for quick ignore test");
                 var namedRow=FindRow(editor,"Package Test Alias");
                 ActionFor(namedRow,"Ignore this window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                PumpUntil(()=>Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Quick ignore removes the named live window without an unavailable duplicate");
+                PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Quick ignore removes the named live window without an unavailable duplicate");
                 Assert(!RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Quick ignore excludes the same window from Flow search");
                 var show=Descendants(editor).OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="Show");
                 show.SelectedItem="Ignored";
-                PumpUntil(()=>Inventory(editor).Items.OfType<ListBoxItem>().Any(row=>RowNamed(row,"Package Test Alias")),"Ignored filter displays the exact excluded window");
+                PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().Any(row=>RowNamed(row,"Package Test Alias")),"Ignored filter displays the exact excluded window");
                 var ignoredRow=FindRow(editor,"Package Test Alias");
                 ActionFor(ignoredRow,"Restore window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                PumpUntil(()=>Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Restore action removes the matching exact-window ignore rule");
+                PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Restore action removes the matching exact-window ignore rule");
                 Assert(RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Restored window is searchable again");
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Quick ignore and restore do not move real windows");
                 bool captured=false;
@@ -390,6 +390,9 @@ public static class Program
                 VerifyWorkspaceControls(editor,true);
                 var tileLabel=Descendants(editor).OfType<TextBlock>().FirstOrDefault(t=>t.Text=="Package Test Alias"&&t.TextAlignment==TextAlignment.Center);
                 Assert(tileLabel is not null&&tileLabel.TextWrapping==TextWrapping.Wrap,"Map window title is centered and supports wrapping");
+                var tileFactory=editor.GetType().GetMethod("TileContent",BindingFlags.Instance|BindingFlags.NonPublic)!;
+                var groupTile=(FrameworkElement)tileFactory.Invoke(editor,new object?[]{"Long window title","Package Test Group",null,180d,100d})!;
+                Assert(Descendants(groupTile).OfType<TextBlock>().Any(x=>x.Text=="Package Test Group"&&x.TextAlignment==TextAlignment.Center),"Map tile displays its group as a separate centered caption");
                 CaptureWorkspacePreview(editor,"05-editor-draft-dark");
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Map selection and browsing do not move real windows");
                 var savePreset=Descendants(editor).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));

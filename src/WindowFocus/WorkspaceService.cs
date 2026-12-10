@@ -195,7 +195,13 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     }
     public void Ignore(OpenWindow candidate,IgnoreKind kind,string? pattern=null)
     {
-        var live=Current(candidate);
+        // Broad rules change settings only; even an elevated window can be excluded
+        // without attempting to write a marker to its HWND.
+        var live=kind==IgnoreKind.LiveWindow?Current(candidate):Read().Windows.FirstOrDefault(w=>
+            w.Key.SameWindow(candidate.Key)&&w.Key.Marker==candidate.Key.Marker&&
+            w.Title==candidate.Title&&w.WindowClass==candidate.WindowClass&&
+            string.Equals(w.Path??w.App,candidate.Path??candidate.App,StringComparison.OrdinalIgnoreCase))
+            ??throw new InvalidOperationException("The selected window changed. Refresh.");
         string value=kind switch{
             IgnoreKind.LiveWindow=>WindowActions.Bind(live).Key.RecordKey,
             IgnoreKind.Application=>live.Path??live.App,
@@ -204,7 +210,9 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             _=>throw new InvalidOperationException("Invalid ignore rule.")
         };
         var rule=new IgnoreRule(Guid.NewGuid(),kind,value);
-        profiles.EditWorkspace(state=>state.IgnoreRules.Add(rule));
+        profiles.EditWorkspace(state=>{
+            if(!state.IgnoreRules.Any(r=>r.Enabled&&r.Kind==rule.Kind&&r.Pattern==rule.Pattern))state.IgnoreRules.Add(rule);
+        });
     }
     public void RestoreIgnored(OpenWindow candidate,IReadOnlyList<Guid> expectedRules)
     {

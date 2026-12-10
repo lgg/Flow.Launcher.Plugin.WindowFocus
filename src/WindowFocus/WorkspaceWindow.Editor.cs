@@ -318,7 +318,13 @@ internal sealed partial class WorkspaceWindow
             preset=preset with{Layouts=preset.Layouts.Select(m=>m.MonitorId==layout.MonitorId?next:m).ToList()};
             layout=next;
         }
-        var zone=layout.Zones.FirstOrDefault(z=>z.Stack.Count==0)??layout.Zones[0];
+        Zone zone;
+        if(layout.Zones.Count==1)zone=layout.Zones[0];
+        else
+        {
+            int i=Pick("Choose target zone","Drop onto a specific zone or choose its destination here.",layout.Zones.Select((z,index)=>$"Zone {index+1} · {z.Stack.Count} windows").ToArray());
+            if(i<0)return;zone=layout.Zones[i];
+        }
         await Assign(row,zone.Id,preset);
     }
     private async Task Assign(InventoryRow row,Guid destination,WorkspacePreset? proposed=null)
@@ -326,16 +332,17 @@ internal sealed partial class WorkspaceWindow
         var preset=proposed??Current??throw new InvalidOperationException("Create a preset first.");
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
         if(row.Live is { } live&&(data.Ignored(live)||live.Restricted)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
-        if(row.Profile is null&&zone.Stack.Count>0&&dropMode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
+        string mode=zoneId==destination?dropMode:"Stack";
+        if(row.Profile is null&&zone.Stack.Count>0&&mode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
         Guid? profileId=row.Profile?.Id;
         if(profileId is { } existing&&zone.Stack.Contains(existing)){await Edit(preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==destination?z with{Active=existing}:z).ToList()}).ToList()});return;}
-        if(zone.Stack.Count>0&&dropMode=="Split")
+        if(zone.Stack.Count>0&&mode=="Split")
         {
             var pair=WorkspaceGeometry.Split(zone,true);
             preset=preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.SelectMany(z=>z.Id==zone.Id?new[]{pair.First,pair.Second}:new[]{z}).ToList()}).ToList()};
             destination=pair.Second.Id;
         }
-        else if(zone.Stack.Count>0&&dropMode=="Swap")
+        else if(zone.Stack.Count>0&&mode=="Swap")
         {
             var old=preset.Layouts.SelectMany(m=>m.Zones).FirstOrDefault(z=>z.Stack.Contains(profileId!.Value));
             if(old is null)throw new InvalidOperationException("Swap requires a window already assigned to another zone.");

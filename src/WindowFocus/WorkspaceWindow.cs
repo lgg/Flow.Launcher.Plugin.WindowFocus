@@ -191,8 +191,9 @@ internal sealed partial class WorkspaceWindow : Window
     private void Render()
     {
         if(closed)return;
+        if(Current is not null&&zoneId is { } currentZone&&!Current.Layouts.Any(m=>m.MonitorId==monitorId&&m.Zones.Any(z=>z.Id==currentZone)))zoneId=null;
         RenderShell();
-        RenderInventory();RenderMap();RenderProperties();
+        RenderInventory();RenderMap();if(view=="Presets")RenderProperties();
         var active=data.State.Presets.FirstOrDefault(p=>p.Id==data.State.ActivePreset);
         status.Text=(draft is not null?"Draft autosaved · no windows moved":selected is not null?"Saved layout · Apply moves windows":"Create or capture a layout")+
             (active is not null?$" · Active: {active.Name}"+(active.Revision!=data.State.ActiveRevision?" (older revision)":data.State.Partial?" (partial)":""):"");
@@ -334,7 +335,7 @@ internal sealed partial class WorkspaceWindow : Window
                 var text=new TextBlock{Text=compact,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,TextWrapping=TextWrapping.NoWrap,VerticalAlignment=VerticalAlignment.Top,HorizontalAlignment=HorizontalAlignment.Stretch};
                 var button=new Button{Content=text,Padding=new Thickness(5),Background=Fill(zone.Id==zoneId),BorderBrush=Outline(zone.Id==zoneId),BorderThickness=new Thickness(zone.Id==zoneId?2:1),ToolTip=names,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Top,AllowDrop=true};
                 AutomationProperties.SetName(button,"Zone "+zone.Stack.Count+" windows: "+names);
-                button.Click+=(_,_)=>{zoneId=zone.Id;monitorId=display.Id;zoneOptions=false;RenderMap();RenderProperties();};
+                button.Click+=(_,_)=>{if(zoneId!=zone.Id){dropMode="Stack";zoneOptions=false;}zoneId=zone.Id;monitorId=display.Id;RenderMap();RenderProperties();};
                 button.Drop+=async (_,e)=>{if(e.Data.GetData("WindowFocus.Inventory") is InventoryRow row){e.Handled=true;await Safe(()=>Assign(row,zone.Id));}};
                 panel.Children.Add(button);
                 if(layout.Mode==LayoutMode.Freeform&&zone.Id==zoneId){AddThumb(panel,zone,layout,ww,wh,false);AddThumb(panel,zone,layout,ww,wh,true);}

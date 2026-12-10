@@ -96,8 +96,7 @@ internal sealed partial class WorkspaceWindow
             else Add(commands,"Apply layout",Apply,selected is not null,primary:true);
             Add(commands,"Undo Apply",UndoApply,WorkspaceRecovery.Current(data.State.Undo,DateTimeOffset.UtcNow) is not null);
             var chooser=new StackPanel{Margin=new Thickness(0,0,0,7)};pageHeader.Children.Add(chooser);
-            var options=data.State.Presets.OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
-            if(draft is { } pending&&!options.Any(p=>p.Id==pending.Preset.Id))options.Add(pending.Preset);
+            var options=LayoutOptions();
             if(options.Count>0)
             {
                 var pick=new ComboBox{ItemsSource=options,DisplayMemberPath="Name",SelectedItem=options.FirstOrDefault(p=>p.Id==Current?.Id),MinWidth=220,MaxWidth=420,HorizontalAlignment=HorizontalAlignment.Left,MinHeight=32};
@@ -123,12 +122,17 @@ internal sealed partial class WorkspaceWindow
         else if(view=="Inbox")Add(commands,"Review visible",Acknowledge);
         RenderWindowList();
     }
+    private List<WorkspacePreset> LayoutOptions()
+    {
+        var options=data.State.Presets.Where(p=>p.Id!=draft?.Preset.Id).ToList();
+        if(draft is { } pending)options.Add(pending.Preset);
+        return options.OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
     private void RenderPresetList()
     {
         var head=new StackPanel();Label(head,"Your layouts",17);Hint(head,"Select a layout to view its actions.");Top(head);
         var presets=new ListBox{HorizontalContentAlignment=HorizontalAlignment.Stretch};
-        var options=data.State.Presets.OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
-        if(draft is { } pending&&!options.Any(p=>p.Id==pending.Preset.Id))options.Add(pending.Preset);
+        var options=LayoutOptions();
         foreach(var preset in options)
         {
             var row=new StackPanel();Label(row,preset.Name,16);
@@ -147,6 +151,7 @@ internal sealed partial class WorkspaceWindow
         var head=new StackPanel();Label(head,view=="Workspace"?"Windows":view=="Ignored"?"Excluded windows":"Window inventory",17);
         if(view=="Workspace")Hint(head,"Drag to a zone or select a window.");
         Top(head);
+        var searchLabel=new TextBlock{Text="Search windows",FontSize=12,Margin=new Thickness(0,4,0,0)};searchLabel.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");Top(searchLabel);
         filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip="Search by name, app or status";Top(filter);
         var filters=new StackPanel();Top(filters);
         if(view is "Workspace" or "Windows")

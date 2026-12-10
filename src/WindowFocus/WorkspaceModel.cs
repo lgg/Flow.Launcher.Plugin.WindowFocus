@@ -83,7 +83,7 @@ internal sealed class WorkspaceState
     {
         Require(Schema==1,"Unsupported workspace schema.");
         Require(Profiles is not null && Displays is not null && IgnoreRules is not null && Presets is not null && Acknowledged is not null && LateHandled is not null && SessionStacks is not null,"Missing workspace collections.");
-        Require(Profiles.Count<=10000 && Displays.Count<=128 && IgnoreRules.Count<=1024 && Presets.Count<=512 && Acknowledged.Count<=20000 && LateHandled.Count<=10000 && SessionStacks.Count<=10000,"Workspace exceeds storage limits.");
+        Require(Profiles.Count<=10000 && Displays.Count<=65536 && IgnoreRules.Count<=1024 && Presets.Count<=512 && Acknowledged.Count<=20000 && LateHandled.Count<=10000 && SessionStacks.Count<=10000,"Workspace exceeds storage limits.");
         Require(Profiles.All(p=>p is not null && p.Id!=Guid.Empty && p.Details is not null && p.Details.Alias is not null && p.Details.Group is not null && p.Details.Alias.Length<=2048 && p.Details.Group.Length<=2048 && (p.Binding is null||Identity.TryParse(p.Binding,out _)) && (p.Application?.Length??0)<=2048 && (p.WindowClass?.Length??0)<=512),"Invalid window profile.");
         Require(Unique(Profiles.Select(p=>p.Id)) && Unique(Profiles.Where(p=>p.Binding is not null).Select(p=>p.Binding)),"Duplicate profile or binding.");
         Require(Displays.All(d=>d is not null && ValidId(d.Id)&&d.Name is not null&&d.Name.Length<=1024&&ValidArea(d.Bounds)&&ValidArea(d.Work)&&d.Work.Intersect(d.Bounds)==d.Work)&&Unique(Displays.Select(d=>d.Id)),"Invalid display references.");
@@ -180,6 +180,7 @@ internal static class WorkspaceGeometry
         var r=zone.Rect;
         var a=vertical?r with{Width=r.Width*fraction}:r with{Height=r.Height*fraction};
         var b=vertical?new NormalRect(r.X+a.Width,r.Y,r.Width-a.Width,r.Height):new NormalRect(r.X,r.Y+a.Height,r.Width,r.Height-a.Height);
+        if(!a.Valid||!b.Valid)throw new InvalidDataException("The split creates an empty zone.");
         return (zone with{Rect=a},new(Guid.NewGuid(),b,new()));
     }
     public static WorkspacePreset Swap(WorkspacePreset preset,Guid first,Guid second)

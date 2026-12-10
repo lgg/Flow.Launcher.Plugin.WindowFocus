@@ -59,7 +59,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         if(current is not null&&current.Revision!=baseRevision||current is null&&baseRevision!=0)
             throw new InvalidOperationException("The saved preset changed. Reload or discard the draft.");
         state.Draft=new(preset,baseRevision);
-        if(displays is not null)RememberDisplays(state,displays);
+        if(displays is not null)state.RememberDisplays(displays);
     }
     public WorkspacePreset AssignNew(OpenWindow window,string alias,string group,WorkspacePreset preset,long baseRevision,Guid destination,IReadOnlyList<DisplayReference> displays)
     {
@@ -75,10 +75,6 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             result=next;
         });
         return result??throw new InvalidOperationException("Assignment was not saved.");
-    }
-    private static void RememberDisplays(WorkspaceState state,IReadOnlyList<DisplayReference> displays)
-    {
-        state.RememberDisplays(displays);
     }
     public WorkspacePreset Save(WorkspaceDraft draft)
     {

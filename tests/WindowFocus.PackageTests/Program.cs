@@ -456,6 +456,12 @@ public static class Program
                 var lateReport=Call("ApplyLate",freshLate,true)!;
                 Assert((bool)Property(lateReport,"Complete"),"Fresh approval places real late fixture");
                 Assert(Math.Abs(Position(secondHwnd).Left-firstRect.Left)<=8&&Math.Abs(Position(secondHwnd).Top-firstRect.Top)<=8&&Above(hwnd,secondHwnd),"Late member enters its zone beneath the already placed live member");
+                Call("Unbind",profileId);
+                Call("Bind",profileId,FindLive(secondHwnd));
+                var reboundLate=PendingLate();
+                Assert(!Equals(reboundLate,freshLate),"Rebinding the real HWND requires fresh late approval instead of inheriting old processing");
+                var reboundRect=Position(secondHwnd);
+                Assert((bool)Property(Call("ApplyLate",reboundLate,true)!,"Complete")&&Position(secondHwnd)==reboundRect,"Fresh rebind approval preserves already matching real geometry");
 
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

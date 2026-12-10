@@ -84,6 +84,11 @@ internal static class WorkspacePlanTests
         var focusResult=WorkspaceExecution.Apply(one,focusAdapter,s=>saved=s.ToList(),CancellationToken.None,
             _=>new PlacementResult(one.Placements[0].ProfileId,"Failed","Focus refused"));
         assert(!focusResult.Complete&&focusResult.Results.Count==2&&saved.Count==1,"Post-placement focus failure is included in report without losing undo");
+        var failedWrite=new Fake(bounds,third);
+        bool writeRejected=false;
+        try{WorkspaceExecution.Apply(plan,failedWrite,_=>throw new UnauthorizedAccessException("Fixture write failure"),CancellationToken.None);}
+        catch(UnauthorizedAccessException){writeRejected=true;}
+        assert(writeRejected&&plan.Placements.All(p=>!failedWrite.Changed(failedWrite.Capture(p))),"Failed write-ahead persistence prevents every native move");
         var recovery=new Fake(bounds,third);
         WorkspaceExecution.Apply(plan,recovery,s=>saved=s.ToList(),CancellationToken.None);
         var pending=saved.ToArray();

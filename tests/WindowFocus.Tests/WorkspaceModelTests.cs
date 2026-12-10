@@ -79,6 +79,12 @@ internal static class WorkspaceModelTests
             assert(new Profiles(path).ReadWorkspace().Profiles.Count==1,"Invalid edit leaves disk intact");
             File.WriteAllText(Path.Combine(folder,"interrupted.tmp"),"{");
             assert(new Profiles(path).ReadWorkspace().Draft?.Preset.Name=="Draft","Interrupted temporary write does not replace valid settings");
+            File.WriteAllText(path,"{\"Workspace\":{\"Schema\":1}}");
+            var previousVersion=new Profiles(path);
+            var activeSession=previousVersion.ReadWorkspace().ActiveSession;
+            assert(previousVersion.LoadError is null&&activeSession!=Guid.Empty&&previousVersion.ReadWorkspace().ActiveSession==activeSession,"Settings without the newer session field remain readable");
+            previousVersion.EditWorkspace(state=>state.Partial=false);
+            assert(new Profiles(path).ReadWorkspace().ActiveSession==activeSession,"Generated compatibility session persists on subsequent save");
             File.WriteAllText(path,"{\"Workspace\":{\"Schema\":999}}");
             var corrupt=new Profiles(path);
             assert(corrupt.LoadError is not null,"Unsupported schema reported");

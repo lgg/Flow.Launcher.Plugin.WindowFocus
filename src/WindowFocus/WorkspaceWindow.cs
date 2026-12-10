@@ -26,19 +26,25 @@ internal sealed partial class WorkspaceWindow : Window
     private string? monitorId;
     private string view="Workspace";
     private readonly Grid body=new();
-    private readonly StackPanel left=new(),right=new();
+    private readonly DockPanel left=new();
+    private readonly StackPanel right=new(),pageHeader=new(),navigation=new(){Orientation=Orientation.Horizontal};
+    private readonly Grid mapHost=new();
+    private readonly StackPanel mapTools=new();
+    private readonly Border leftFrame=new(),rightFrame=new(),mapFrame=new();
+    private bool renderingInventory,advancedOptions,monitorOptions,zoneOptions;
+    private readonly Dictionary<string,Button> navButtons=new();
     private readonly Canvas canvas=new();
     private readonly ScrollViewer mapScroll=new(){HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-    private readonly ListBox windows=new(){MinHeight=140,MaxHeight=380};
+    private readonly ListBox windows=new(){MinHeight=64,HorizontalContentAlignment=HorizontalAlignment.Stretch};
     private readonly TextBox filter=new(){Margin=new Thickness(0,4,0,4)};
     private readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(8,4,8,4)};
-    private readonly TextBlock heading=new(){FontSize=21,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,4,10,4)};
+    private readonly TextBlock heading=new(){Text="Window Focus",FontSize=22,FontWeight=FontWeights.SemiBold};
     private readonly Button cancel=new(){Content="Cancel operation",IsEnabled=false,Margin=new Thickness(4),Padding=new Thickness(8,5,8,5)};
     private readonly Stack<WorkspacePreset> undoEdits=new(),redoEdits=new();
     private readonly List<ColumnDefinition> panels=new();
     private CancellationTokenSource? operation;
     private bool closed,busy,dark,highContrast;
-    private bool leftVisible=true,rightVisible=true,showLive;
+    private bool showLive;
     private double zoom=1;
     private Point dragStart,panStart;
     private double panX,panY;
@@ -50,37 +56,10 @@ internal sealed partial class WorkspaceWindow : Window
     public WorkspaceWindow(WorkspaceService service,StaWorker worker,WorkspaceInventory initial,Func<bool> darkTheme,Action changed,Area start,string section)
     {
         this.service=service;this.worker=worker;data=initial;this.darkTheme=darkTheme;this.changed=changed;
-        Title="Window Focus — Workspace";Width=1250;Height=810;MinWidth=720;MinHeight=480;
+        Title="Window Focus — Workspace";Width=1250;Height=810;MinWidth=780;MinHeight=520;
         WindowStartupLocation=WindowStartupLocation.Manual;ShowInTaskbar=true;
-        var root=new DockPanel{Margin=new Thickness(10)};Content=root;
-        var toolbar=new WrapPanel();DockPanel.SetDock(toolbar,Dock.Top);root.Children.Add(toolbar);
-        toolbar.Children.Add(heading);
-        foreach(var name in new[]{"Workspace","Presets","Windows","Inbox","Ignored"})
-            Add(toolbar,name,()=>{Navigate(name);return Task.CompletedTask;});
-        Add(toolbar,"Refresh",()=>Refresh());
-        Add(toolbar,"Left panel",()=>{leftVisible=!leftVisible;ResizePanels();return Task.CompletedTask;});
-        Add(toolbar,"Properties",()=>{rightVisible=!rightVisible;ResizePanels();return Task.CompletedTask;});
-        Add(toolbar,"Zoom −",()=>{zoom=Math.Max(.3,zoom/1.2);RenderMap();return Task.CompletedTask;});
-        Add(toolbar,"Live / layout",()=>{showLive=!showLive;RenderMap();status.Text=showLive?"Live window positions (read-only)":"Saved / draft layout";return Task.CompletedTask;});
-        Add(toolbar,"Fit",()=>{zoom=1;RenderMap();return Task.CompletedTask;});
-        Add(toolbar,"Zoom +",()=>{zoom=Math.Min(5,zoom*1.2);RenderMap();return Task.CompletedTask;});
-        cancel.Click+=(_,_)=>operation?.Cancel();toolbar.Children.Add(cancel);
-        DockPanel.SetDock(status,Dock.Bottom);root.Children.Add(status);root.Children.Add(body);
-        foreach(var width in new[]{new GridLength(290),new GridLength(5),new GridLength(1,GridUnitType.Star),new GridLength(5),new GridLength(330)})
-        {var col=new ColumnDefinition{Width=width};panels.Add(col);body.ColumnDefinitions.Add(col);}
-        panels[0].MinWidth=210;panels[2].MinWidth=200;panels[4].MinWidth=230;
-        var leftScroll=new ScrollViewer{Content=left,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(0,5,6,0)};
-        Grid.SetColumn(leftScroll,0);body.Children.Add(leftScroll);
-        var rightScroll=new ScrollViewer{Content=right,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Margin=new Thickness(6,5,0,0)};
-        Grid.SetColumn(rightScroll,4);body.Children.Add(rightScroll);
-        for(int i=1;i<=3;i+=2)
-        {
-            var splitter=new GridSplitter{Width=5,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,ResizeBehavior=GridResizeBehavior.PreviousAndNext};
-            Grid.SetColumn(splitter,i);body.Children.Add(splitter);
-        }
-        mapScroll.PanningMode=PanningMode.Both;
-        mapScroll.Content=canvas;Grid.SetColumn(mapScroll,2);body.Children.Add(mapScroll);
-        mapScroll.SizeChanged+=(_,_)=>RenderMap();
+        BuildShell();
+        windows.SelectionChanged+=(_,_)=>{if(!renderingInventory)RenderProperties();};
         windows.PreviewMouseLeftButtonDown+=(_,e)=>dragStart=e.GetPosition(windows);
         windows.PreviewMouseMove+=(_,e)=>{
             if(busy||e.LeftButton!=MouseButtonState.Pressed||windows.SelectedItem is not ListBoxItem {Tag:InventoryRow row})return;
@@ -127,7 +106,7 @@ internal sealed partial class WorkspaceWindow : Window
         selected=draft is not null?initial.State.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id):
             initial.State.Presets.FirstOrDefault(p=>p.Id==initial.State.ActivePreset)??initial.State.Presets.FirstOrDefault();
         dark=darkTheme();highContrast=SystemParameters.HighContrast;
-        DialogTheme.Apply(this,dark);Navigate(section);
+        DialogTheme.Apply(this,dark);ApplyWorkspaceTheme();Navigate(section);
     }
     private void OnSystemThemeChanged(object? sender,PropertyChangedEventArgs args)
     {
@@ -138,12 +117,14 @@ internal sealed partial class WorkspaceWindow : Window
         if(closed)return;
         bool next=darkTheme(),contrast=SystemParameters.HighContrast;
         if(next==dark&&contrast==highContrast)return;
-        dark=next;highContrast=contrast;DialogTheme.Apply(this,dark);RenderMap();
+        dark=next;highContrast=contrast;DialogTheme.Apply(this,dark);ApplyWorkspaceTheme();Render();
     }
     public void Navigate(string section)
     {
-        view=section;inventoryFilter=section switch{"Inbox"=>"Inbox","Ignored"=>"Ignored","Unnamed"=>"Unnamed",_=>"All"};
-        Render();
+        view=section=="Unnamed"?"Windows":section;
+        if(!navButtons.ContainsKey(view))view="Workspace";
+        inventoryFilter=section switch{"Inbox"=>"Inbox","Ignored"=>"Ignored","Unnamed"=>"Unnamed",_=>"All"};
+        filter.Clear();Render();
     }
     public async Task Reopen(string section,Guid? presetId=null,Identity? window=null,WorkspaceInventory? fresh=null)
     {
@@ -156,24 +137,17 @@ internal sealed partial class WorkspaceWindow : Window
         });
     }
     public Task CaptureFromFlow()=>Safe(Capture);
-    private void ResizePanels()
+    private static void Label(Panel parent,string value,double size=13)=>parent.Children.Add(new TextBlock{Text=value,FontSize=size,FontWeight=size>=16?FontWeights.SemiBold:FontWeights.Normal,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,size>=16?12:5,0,4)});
+    private Button Add(Panel parent,string label,Func<Task> action,bool enabled=true,bool primary=false)
     {
-        panels[0].MinWidth=leftVisible?210:0;panels[0].Width=new GridLength(leftVisible?290:0);
-        panels[1].Width=new GridLength(leftVisible?5:0);
-        panels[4].MinWidth=rightVisible?230:0;panels[4].Width=new GridLength(rightVisible?330:0);
-        panels[3].Width=new GridLength(rightVisible?5:0);
-        left.Visibility=leftVisible?Visibility.Visible:Visibility.Collapsed;right.Visibility=rightVisible?Visibility.Visible:Visibility.Collapsed;
-    }
-    private static void Label(Panel parent,string value,double size=13)=>parent.Children.Add(new TextBlock{Text=value,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(2,7,2,4)});
-    private void Add(Panel parent,string label,Func<Task> action)
-    {
-        var b=new Button{Content=label,Margin=new Thickness(2),Padding=new Thickness(8,5,8,5),HorizontalContentAlignment=HorizontalAlignment.Center};
-        AutomationProperties.SetName(b,label);b.Click+=async (_,_)=>await Safe(action);parent.Children.Add(b);
+        var b=new Button{Content=label,Margin=new Thickness(0,0,6,6),Padding=new Thickness(12,7,12,7),MinHeight=32,IsEnabled=enabled,HorizontalContentAlignment=HorizontalAlignment.Center};
+        if(primary)b.SetResourceReference(StyleProperty,"WorkspacePrimaryButton");
+        AutomationProperties.SetName(b,label);b.Click+=async (_,_)=>await Safe(action);parent.Children.Add(b);return b;
     }
     private void Choice<T>(Panel panel,string name,IEnumerable<T> choices,T current,Func<T,Task> action)
     {
         Label(panel,name);
-        var combo=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,Margin=new Thickness(2,2,2,6)};
+        var combo=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,Margin=new Thickness(0,2,0,8),MinHeight=32};
         AutomationProperties.SetName(combo,name);
         combo.SelectionChanged+=async (_,_)=>{if(combo.SelectedItem is T next)await Safe(async ()=>{try{await action(next);}catch{Render();throw;}});};
         panel.Children.Add(combo);
@@ -192,13 +166,13 @@ internal sealed partial class WorkspaceWindow : Window
     {
         Dispatcher.VerifyAccess();
         if(busy||closed)return;
-        busy=true;body.IsEnabled=false;
+        busy=true;body.IsEnabled=false;pageHeader.IsEnabled=false;navigation.IsEnabled=false;
         using var cts=new CancellationTokenSource();
-        operation=cts;cancel.IsEnabled=true;
+        operation=cts;cancel.IsEnabled=true;cancel.Visibility=Visibility.Visible;
         try{await action();}
         catch(OperationCanceledException){if(!closed)status.Text="Operation canceled.";}
         catch(Exception ex){if(!closed)status.Text=ex.Message;}
-        finally{operation=null;busy=false;if(!closed){body.IsEnabled=true;cancel.IsEnabled=false;}}
+        finally{operation=null;busy=false;if(!closed){body.IsEnabled=true;pageHeader.IsEnabled=true;navigation.IsEnabled=true;cancel.IsEnabled=false;cancel.Visibility=Visibility.Collapsed;}}
     }
     private CancellationToken Token=>operation?.Token??CancellationToken.None;
     private async Task Refresh(bool render=true,bool afterOperation=false)
@@ -217,36 +191,16 @@ internal sealed partial class WorkspaceWindow : Window
     private void Render()
     {
         if(closed)return;
-        heading.Text=view+" · Window Focus";left.Children.Clear();Label(left,"Presets",17);
-        var presets=new ListBox{MaxHeight=150,MinHeight=48};
-        foreach(var preset in data.State.Presets.OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase))
-        {
-            var item=new ListBoxItem{Content=preset.Name+(preset.Id==data.State.ActivePreset?(preset.Revision!=data.State.ActiveRevision?" · applied older revision":data.State.Partial?" · partial":" · active"):""),Tag=preset};
-            presets.Items.Add(item);if(preset.Id==Current?.Id)presets.SelectedItem=item;
-        }
-        AutomationProperties.SetName(presets,"Saved presets");
-        presets.SelectionChanged+=async (_,_)=>{if(presets.SelectedItem is ListBoxItem {Tag:WorkspacePreset p})await Safe(()=>Select(p));};
-        left.Children.Add(presets);
-        var pa=new WrapPanel();left.Children.Add(pa);
-        Add(pa,"New",NewPreset);Add(pa,"Capture",Capture);Add(pa,"Duplicate",Duplicate);Add(pa,"Rename",RenamePreset);
-        Add(pa,"Delete",DeletePreset);Add(pa,"Import",Import);Add(pa,"Export",Export);
-        Label(left,"Inventory",17);left.Children.Add(filter);left.Children.Add(inventoryCount);
-        Choice(left,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted","Ignored","Inbox"},inventoryFilter,next=>{inventoryFilter=next;Render();return Task.CompletedTask;});
-        Choice(left,"Sort by",new[]{"Name","Application","Monitor","Status"},inventorySort,next=>{inventorySort=next;RenderInventory();return Task.CompletedTask;});
-        left.Children.Add(windows);
-        var wa=new WrapPanel();left.Children.Add(wa);
-        Add(wa,"Rename",RenameSelected);Add(wa,"Focus",FocusSelected);Add(wa,"Assign to zone",AssignSelected);Add(wa,"Bind / rebind",BindSelected);
-        Add(wa,"Unbind",UnbindSelected);Add(wa,"Delete profile",DeleteProfile);Add(wa,"Ignore",IgnoreSelected);Add(wa,"Review visible",Acknowledge);
-        if(inventoryFilter=="Inbox")Add(wa,"Approve late window",ApproveLate);
-        if(inventoryFilter=="Ignored")RenderRules(left);
+        RenderShell();
         RenderInventory();RenderMap();RenderProperties();
         var active=data.State.Presets.FirstOrDefault(p=>p.Id==data.State.ActivePreset);
-        status.Text=(draft is not null?"Draft autosaved · no windows moved":selected is not null?"Saved preset · explicit Apply required":"Create or capture a preset")+
+        status.Text=(draft is not null?"Draft autosaved · no windows moved":selected is not null?"Saved layout · Apply moves windows":"Create or capture a layout")+
             (active is not null?$" · Active: {active.Name}"+(active.Revision!=data.State.ActiveRevision?" (older revision)":data.State.Partial?" (partial)":""):"");
     }
     private void RenderInventory()
     {
         if(closed)return;
+        renderingInventory=true;
         var old=(windows.SelectedItem as ListBoxItem)?.Tag as InventoryRow;
         windows.Items.Clear();var rows=new List<InventoryRow>();var matches=data.Matches().ToDictionary(m=>m.ProfileId);
         var late=inventoryFilter=="Inbox"?WorkspaceService.Suggestions(data).Select(s=>s.Key.RecordKey).ToHashSet():new HashSet<string>();
@@ -274,13 +228,17 @@ internal sealed partial class WorkspaceWindow : Window
         foreach(var row in rows.Where(row=>(row.Label+" "+row.Status).Contains(filter.Text,StringComparison.CurrentCultureIgnoreCase)).OrderBy(row=>inventorySort switch{"Application"=>row.Live?.App??"","Monitor"=>row.Live?.Monitor?.Number.ToString("D4")??"9999","Status"=>row.Status,_=>row.Label},StringComparer.CurrentCultureIgnoreCase).ThenBy(row=>row.Label,StringComparer.CurrentCultureIgnoreCase))
         {
             var stack=new StackPanel();
-            stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold});
-            stack.Children.Add(new TextBlock{Text=row.Status,TextWrapping=TextWrapping.Wrap,FontSize=11});
-            var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status};windows.Items.Add(item);
+            stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold,FontSize=13});
+            var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted?" · Restricted":row.Profile is null?" · Unnamed":data.Assigned(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
+            var meta=new TextBlock{Text=summary,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Margin=new Thickness(0,3,0,0)};
+            meta.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");stack.Children.Add(meta);
+            var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status,HorizontalContentAlignment=HorizontalAlignment.Stretch};windows.Items.Add(item);
             if(old?.Live is { } oldLive&&row.Live is { } rowLive&&rowLive.Key.SameWindow(oldLive.Key)&&(oldLive.Key.Marker==0||rowLive.Key.Marker==oldLive.Key.Marker)||old?.Live is null&&old?.Profile is { } oldProfile&&row.Profile?.Id==oldProfile.Id)windows.SelectedItem=item;
         }
-        inventoryCount.Text=$"{windows.Items.Count} shown · {data.Windows.Count} discovered · {data.Windows.Count(data.Ignored)} ignored";
+        inventoryCount.Text=$"{windows.Items.Count} windows"+(windows.Items.Count==0?" · No matches":"");
         AutomationProperties.SetName(windows,$"Window inventory, {windows.Items.Count} results");
+        renderingInventory=false;
+        if(view!="Presets")RenderProperties();
     }
     private InventoryRow Row()=>windows.SelectedItem is ListBoxItem {Tag:InventoryRow row}?row:throw new InvalidOperationException("Select a window or profile first.");
     private static string ProfileLabel(DurableProfile p)=>p.Details.Alias.Length>0?p.Details.Alias:"Unnamed profile";

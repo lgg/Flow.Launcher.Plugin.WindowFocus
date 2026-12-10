@@ -730,7 +730,7 @@ public sealed class Main : IAsyncPlugin, IContextMenu, ISettingProvider, IDispos
             try{await PerformAsync(()=>profiles.SetDialogEditor(useDialog),false);}
             finally{dialogEditor.IsChecked=profiles.UseDialogEditor;dialogEditor.IsEnabled=true;}
         };
-        panel.Children.Add(new TextBlock{Text="Default: type the name directly in Flow Launcher, then select Save. Reopen wf rename to resume an unsaved draft.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
+        panel.Children.Add(new TextBlock{Text="Default: type the name directly in Flow Launcher, then select Save. Reopen the rename command to resume an unsaved draft.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         var advanced=new CheckBox{Content="Advanced cross-desktop actions (experimental)",IsChecked=profiles.AdvancedDesktopActions,Margin=new Thickness(0,12,0,4)};
         panel.Children.Add(advanced);
         panel.Children.Add(new TextBlock{Text="Off by default. Search never initializes the private Windows desktop API. Enable only if you accept the risk of shell instability when explicitly switching or moving across desktops.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});

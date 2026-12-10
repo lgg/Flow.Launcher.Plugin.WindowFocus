@@ -23,6 +23,8 @@ internal static class WorkspacePlanTests
         var plan=WorkspacePlanner.Plan(state,preset,displays,windows);
         assert(plan.Placements.Count==2&&plan.Placements[0].ProfileId==b.Id&&plan.Placements[1].ProfileId==a.Id,"Stack bottom-to-top, ignored outsider untouched");
         assert(plan.Placements.All(p=>p.Target==work)&&plan.Placements[1].Raise&&plan.Placements[1].Peers!.SequenceEqual(new[]{second}),"Stack shares target rectangle");
+        var focusPlan=WorkspacePlanner.Plan(state,preset with{Focus=b.Id},displays,windows);
+        assert(focusPlan.Placements.Last().ProfileId==b.Id,"Explicit focus target becomes the active member of its stack");
         var missing=WorkspacePlanner.Plan(state,preset,Array.Empty<DisplayReference>(),windows);
         assert(missing.Placements.Count==0&&missing.Skipped.Count==2,"Missing display safely skipped");
         var outside=WorkspacePlanner.Plan(state,preset,displays,windows.Select(w=>w.Key==third?w with{Ignored=false}:w).ToArray());

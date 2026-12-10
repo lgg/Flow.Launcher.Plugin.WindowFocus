@@ -253,11 +253,11 @@ internal sealed partial class WorkspaceWindow : Window
             rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
         }
         if(inventoryFilter is "All" or "Unavailable" or "Needs matching" or "Inbox")
-            foreach(var p in data.State.Profiles.Where(p=>!data.Visible(p)))
+            foreach(var p in data.State.Profiles.Where(p=>!data.Visible(p)&&(inventoryFilter!="Inbox"||!data.Ignored(p))))
             {
                 var count=matches.GetValueOrDefault(p.Id)?.Candidates.Count??0;
                 if(inventoryFilter=="Needs matching"&&count==0)continue;
-                rows.Add(new(null,p,ProfileLabel(p),(count>0?$"Needs matching · {count} candidate(s)":"Unavailable")+(data.Assigned(p.Id)?" · Assigned":"")));
+                rows.Add(new(null,p,ProfileLabel(p),(data.Ignored(p)?"Ignored · unavailable":count>0?$"Needs matching · {count} candidate(s)":"Unavailable")+(data.Assigned(p.Id)?" · Assigned":"")));
             }
         foreach(var row in rows.Where(row=>(row.Label+" "+row.Status).Contains(filter.Text,StringComparison.CurrentCultureIgnoreCase)).OrderBy(row=>inventorySort switch{"Application"=>row.Live?.App??"","Monitor"=>row.Live?.Monitor?.Number.ToString("D4")??"9999","Status"=>row.Status,_=>row.Label},StringComparer.CurrentCultureIgnoreCase).ThenBy(row=>row.Label,StringComparer.CurrentCultureIgnoreCase))
         {
@@ -265,7 +265,7 @@ internal sealed partial class WorkspaceWindow : Window
             stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold});
             stack.Children.Add(new TextBlock{Text=row.Status,TextWrapping=TextWrapping.Wrap,FontSize=11});
             var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status};windows.Items.Add(item);
-            if(old?.Live is { } oldLive&&row.Live?.Key.SameWindow(oldLive.Key)==true||old?.Live is null&&old?.Profile is { } oldProfile&&row.Profile?.Id==oldProfile.Id)windows.SelectedItem=item;
+            if(old?.Live is { } oldLive&&row.Live is { } rowLive&&rowLive.Key.SameWindow(oldLive.Key)&&(oldLive.Key.Marker==0||rowLive.Key.Marker==oldLive.Key.Marker)||old?.Live is null&&old?.Profile is { } oldProfile&&row.Profile?.Id==oldProfile.Id)windows.SelectedItem=item;
         }
         inventoryCount.Text=$"{windows.Items.Count} shown · {data.Windows.Count} discovered · {data.Windows.Count(data.Ignored)} ignored";
         AutomationProperties.SetName(windows,$"Window inventory, {windows.Items.Count} results");
@@ -335,15 +335,28 @@ internal sealed partial class WorkspaceWindow : Window
     {
         var thumb=new Thumb{Width=14,Height=14,HorizontalAlignment=resize?HorizontalAlignment.Right:HorizontalAlignment.Left,VerticalAlignment=resize?VerticalAlignment.Bottom:VerticalAlignment.Top,Cursor=resize?Cursors.SizeNWSE:Cursors.SizeAll,ToolTip=resize?"Resize zone":"Move zone"};
         AutomationProperties.SetName(thumb,resize?"Resize zone":"Move zone");double dx=0,dy=0;
-        thumb.DragStarted+=(_,_)=>{dx=dy=0;};thumb.DragDelta+=(_,e)=>{dx+=e.HorizontalChange;dy+=e.VerticalChange;};
+        double originalLeft=0,originalTop=0,originalWidth=0,originalHeight=0;
+        NormalRect Next()
+        {
+            var rect=zone.Rect;
+            var next=resize?rect with{Width=Math.Clamp(rect.Width+dx/width,Math.Min(.01,1-rect.X),1-rect.X),Height=Math.Clamp(rect.Height+dy/height,Math.Min(.01,1-rect.Y),1-rect.Y)}:
+                rect with{X=Math.Clamp(rect.X+dx/width,0,Math.Max(0,1-rect.Width)),Y=Math.Clamp(rect.Y+dy/height,0,Math.Max(0,1-rect.Height))};
+            return layout.Snap?Snap(next,layout):next;
+        }
+        thumb.DragStarted+=(_,_)=>{dx=dy=0;originalLeft=Canvas.GetLeft(panel);originalTop=Canvas.GetTop(panel);originalWidth=panel.Width;originalHeight=panel.Height;};
+        thumb.DragDelta+=(_,e)=>{
+            dx+=e.HorizontalChange;dy+=e.VerticalChange;
+            var next=Next();
+            Canvas.SetLeft(panel,originalLeft+(next.X-zone.Rect.X)*width);
+            Canvas.SetTop(panel,originalTop+(next.Y-zone.Rect.Y)*height);
+            panel.Width=Math.Max(1,next.Width*width);panel.Height=Math.Max(1,next.Height*height);
+        };
         thumb.DragCompleted+=async (_,e)=>{
+            Canvas.SetLeft(panel,originalLeft);Canvas.SetTop(panel,originalTop);panel.Width=originalWidth;panel.Height=originalHeight;
             if(e.Canceled)return;
-            await Safe(async ()=>{
-                var rect=zone.Rect;
-                var next=resize?rect with{Width=Math.Clamp(rect.Width+dx/width,Math.Min(.01,1-rect.X),1-rect.X),Height=Math.Clamp(rect.Height+dy/height,Math.Min(.01,1-rect.Y),1-rect.Y)}:
-                    rect with{X=Math.Clamp(rect.X+dx/width,0,Math.Max(0,1-rect.Width)),Y=Math.Clamp(rect.Y+dy/height,0,Math.Max(0,1-rect.Height))};
-                await ReplaceZone(layout.MonitorId,zone with{Rect=layout.Snap?Snap(next,layout):next});
-            });
+            var next=Next();
+            if(next==zone.Rect)return;
+            await Safe(()=>ReplaceZone(layout.MonitorId,zone with{Rect=next}));
         };
         panel.Children.Add(thumb);
     }

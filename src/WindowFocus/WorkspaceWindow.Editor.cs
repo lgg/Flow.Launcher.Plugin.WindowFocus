@@ -302,7 +302,11 @@ internal sealed partial class WorkspaceWindow
             var input=Editor.Edit("Title pattern","Use * and ? as wildcards; other characters are literal.",new[]{("Pattern","")},dark);
             if(input is null)return;pattern=input[0];
         }
-        await worker.RunAsync(()=>service.Ignore(live,kinds[index],pattern),Token);changed();await Refresh();
+        var kind=kinds[index];
+        string value=kind switch{IgnoreKind.Application=>live.Path??live.App,IgnoreKind.Class=>live.WindowClass,IgnoreKind.TitlePattern=>pattern??"",_=>live.Key.RecordKey};
+        int count=kind==IgnoreKind.LiveWindow?1:data.Windows.Count(w=>WorkspaceMatching.IsIgnored(new[]{new IgnoreRule(Guid.Empty,kind,value)},w.Key,w.Path??w.App,w.WindowClass,w.Title));
+        if(!DialogTheme.Message("Confirm ignore rule",$"{kind} · {value}\nMatches {count} currently discovered window(s). Existing preset references remain.",dark,true))return;
+        await worker.RunAsync(()=>service.Ignore(live,kind,pattern),Token);changed();await Refresh();
     }
     private async Task ApproveLate()
     {
@@ -330,7 +334,13 @@ internal sealed partial class WorkspaceWindow
             Add(actions,rule.Enabled?"Disable":"Enable",async ()=>{await worker.RunAsync(()=>service.SetRule(rule with{Enabled=!rule.Enabled}),Token);changed();await Refresh();});
             Add(actions,"Edit",async ()=>{
                 var value=Editor.Edit("Edit rule","Preview is refreshed after saving.",new[]{("Pattern",rule.Pattern)},dark);
-                if(value is not null){await worker.RunAsync(()=>service.SetRule(rule with{Pattern=value[0]}),Token);changed();await Refresh();}
+                if(value is not null)
+                {
+                    var updated=rule with{Pattern=value[0]};
+                    int count=data.Windows.Count(w=>WorkspaceMatching.IsIgnored(new[]{updated with{Enabled=true}},w.Key,w.Path??w.App,w.WindowClass,w.Title));
+                    if(!DialogTheme.Message("Confirm rule edit",$"Updated rule matches {count} current window(s).",dark,true))return;
+                    await worker.RunAsync(()=>service.SetRule(updated),Token);changed();await Refresh();
+                }
             });
             Add(actions,"Remove",async ()=>{await worker.RunAsync(()=>service.RemoveRule(rule.Id),Token);changed();await Refresh();});
         }

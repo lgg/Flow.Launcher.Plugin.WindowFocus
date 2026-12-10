@@ -11,7 +11,7 @@ internal sealed class WorkspaceInventory
     private readonly Dictionary<Guid,DurableProfile> byId;
     private readonly Dictionary<string,DurableProfile> byBinding;
     private readonly HashSet<Identity> ignored;
-    private readonly HashSet<string> reviewed,visible,available;
+    private readonly HashSet<string> reviewed,visible,available,ignoredBindings;
     private readonly HashSet<Guid> assigned;
     private readonly IReadOnlyList<BindingResolution> matches;
     public WorkspaceInventory(WorkspaceState state,IReadOnlyList<OpenWindow> windows,IReadOnlyList<DisplayReference> displays)
@@ -20,6 +20,7 @@ internal sealed class WorkspaceInventory
         byId=state.Profiles.ToDictionary(p=>p.Id);
         byBinding=state.Profiles.Where(p=>p.Binding is not null).ToDictionary(p=>p.Binding!);
         ignored=windows.Where(w=>WorkspaceMatching.IsIgnored(state.IgnoreRules,w.Key,w.Path??w.App,w.WindowClass,w.Title)).Select(w=>w.Key).ToHashSet();
+        ignoredBindings=windows.Where(w=>Ignored(w)&&w.Key.Marker>0).Select(w=>w.Key.RecordKey).ToHashSet(StringComparer.Ordinal);
         reviewed=state.Acknowledged.ToHashSet(StringComparer.Ordinal);
         assigned=state.Presets.SelectMany(p=>p.Layouts).SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
         visible=windows.Where(w=>!Ignored(w)&&w.Key.Marker>0).Select(w=>w.Key.RecordKey).ToHashSet(StringComparer.Ordinal);
@@ -30,6 +31,7 @@ internal sealed class WorkspaceInventory
     public bool Ignored(OpenWindow w)=>ignored.Contains(w.Key);
     public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:byBinding.GetValueOrDefault(w.Key.RecordKey);
     public DurableProfile? Profile(Guid id)=>byId.GetValueOrDefault(id);
+    public bool Ignored(DurableProfile p)=>p.Binding is { } binding&&ignoredBindings.Contains(binding);
     public bool Visible(DurableProfile p)=>p.Binding is { } binding&&visible.Contains(binding);
     public bool Available(Guid id)=>Profile(id)?.Binding is { } binding&&available.Contains(binding);
     public bool New(OpenWindow w)=>w.Key.Started>0&&!reviewed.Contains(w.Key.Observation.RecordKey);
@@ -250,7 +252,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             if(!began)ClearActive(state);
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
             state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
-            state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Select(z=>(Zone:z,Active:z.Stack.Where(applied.Contains).OrderBy(profileId=>profileId==z.Active).LastOrDefault())).Where(x=>x.Active!=Guid.Empty).ToDictionary(x=>x.Zone.Id,x=>x.Active);
+            state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Select(z=>(Zone:z,Active:z.Stack.Where(applied.Contains).OrderBy(profileId=>profileId==(preset.Focus is { } focusId&&z.Stack.Contains(focusId)?focusId:z.Active)).LastOrDefault())).Where(x=>x.Active!=Guid.Empty).ToDictionary(x=>x.Zone.Id,x=>x.Active);
         });
         return report;
     }

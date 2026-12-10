@@ -47,7 +47,8 @@ internal static class WorkspacePlanner
                 {
                     if(TryWindow(id,out var window))members.Add((id,window!));
                 }
-                var ordered=members.OrderBy(m=>m.Id==zone.Active).ToArray();
+                Guid? selected=preset.Focus is { } focus&&zone.Stack.Contains(focus)?focus:zone.Active;
+                var ordered=members.OrderBy(m=>m.Id==selected).ToArray();
                 bool mixed=ordered.Select(m=>m.Window.Topmost).Distinct().Count()>1;
                 for(int i=0;i<ordered.Length;i++)
                 {
@@ -161,7 +162,7 @@ internal static class WorkspaceExecution
     {
         var errors=new List<string>();
         var remaining=snapshots.ToList();
-        foreach(var snapshot in snapshots.Reverse())
+        foreach(var snapshot in snapshots.OrderBy(s=>s.ZOrder))
         {
             if(token.IsCancellationRequested){errors.Add("Undo canceled; remaining snapshot preserved.");break;}
             try{native.Restore(snapshot);remaining.Remove(snapshot);persist(remaining);}

@@ -25,9 +25,12 @@ internal sealed partial class WorkspaceService
         var native=new WorkspaceNative(desktops,profiles,data.Displays);
         var adapter=new LateAdapter(native,activeWindow);
         var now=DateTimeOffset.UtcNow;
-        var previous=state.Undo is { } undo&&undo.Created<=now&&now-undo.Created<TimeSpan.FromHours(24)?undo:null;
-        var original=previous?.Windows??new List<PlacementSnapshot>();
-        var created=previous?.Created??DateTimeOffset.UtcNow;
+        var original=WorkspaceRecovery.Current(state.Undo,now);
+        var affected=WorkspacePlanner.PlacedMembers(state,plan,zone.Id,Live(data),includeMinimized:true)
+            .Where(p=>p.Key!=target.Key).ToArray();
+        // Inserting a late window can change the relative z-order of other members even
+        // when they are not moved. Keep their recovery entries before the first mutation.
+        var passive=preset.Undo?WorkspaceRecovery.CaptureMissing(original,affected,native):Array.Empty<PlacementSnapshot>();
         bool began=false;
         void RecordAttempt(WorkspaceState s)
         {
@@ -40,10 +43,10 @@ internal sealed partial class WorkspaceService
         }
         void Persist(IReadOnlyList<PlacementSnapshot> snapshots)
         {
-            var merged=original.Concat(snapshots.Where(x=>!original.Any(o=>o.Binding==x.Binding))).ToList();
+            var merged=WorkspaceRecovery.Extend(original,passive.Concat(snapshots),now);
             profiles.EditWorkspace(s=>{
                 if(!began)RecordAttempt(s);
-                if(preset.Undo)s.Undo=merged.Count==0?null:new(created,merged);
+                if(preset.Undo)s.Undo=merged;
             });
             began=true;
         }

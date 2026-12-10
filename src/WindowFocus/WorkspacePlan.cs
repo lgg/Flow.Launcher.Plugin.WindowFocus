@@ -138,6 +138,23 @@ internal interface IWorkspacePlacement
     bool Changed(PlacementSnapshot before);
     void Restore(PlacementSnapshot before);
 }
+internal static class WorkspaceRecovery
+{
+    public static WorkspaceUndo? Current(WorkspaceUndo? undo,DateTimeOffset now)
+        =>undo is not null&&undo.Created<=now&&now-undo.Created<=TimeSpan.FromHours(24)?undo:null;
+    public static WorkspaceUndo? Extend(WorkspaceUndo? original,IEnumerable<PlacementSnapshot> snapshots,DateTimeOffset now)
+    {
+        var existing=Current(original,now);
+        var merged=(existing?.Windows??new List<PlacementSnapshot>()).Concat(snapshots)
+            .DistinctBy(s=>s.Binding,StringComparer.Ordinal).ToList();
+        return merged.Count==0?null:new(existing?.Created??now,merged);
+    }
+    public static IReadOnlyList<PlacementSnapshot> CaptureMissing(WorkspaceUndo? original,IEnumerable<LayoutPlacement> affected,IWorkspacePlacement native)
+    {
+        var known=(original?.Windows??new List<PlacementSnapshot>()).Select(s=>s.Binding).ToHashSet(StringComparer.Ordinal);
+        return affected.Where(p=>known.Add(p.Key.RecordKey)).Select(native.Capture).ToArray();
+    }
+}
 internal static class WorkspaceExecution
 {
     public static LayoutReport Apply(LayoutPlan plan,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persistUndo,CancellationToken token,

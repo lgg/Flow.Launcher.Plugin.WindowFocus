@@ -108,6 +108,19 @@ internal static class WorkspacePlanTests
         try{WorkspaceExecution.Apply(plan,failedWrite,_=>throw new UnauthorizedAccessException("Fixture write failure"),CancellationToken.None);}
         catch(UnauthorizedAccessException){writeRejected=true;}
         assert(writeRejected&&plan.Placements.All(p=>!failedWrite.Changed(failedWrite.Capture(p))),"Failed write-ahead persistence prevents every native move");
+        var now=DateTimeOffset.UtcNow;
+        var continuation=new Fake(bounds,third);
+        var baseline=continuation.Capture(plan.Placements[0]);
+        var oldUndo=new WorkspaceUndo(now.AddHours(-1),new(){baseline});
+        var allSnapshots=WorkspaceRecovery.CaptureMissing(null,plan.Placements,continuation);
+        assert(allSnapshots.Count==2&&WorkspaceRecovery.Extend(null,allSnapshots,now)!.Windows.Count==2,"A continuation after no-op Apply can create recovery for all affected members");
+        var missingSnapshots=WorkspaceRecovery.CaptureMissing(oldUndo,plan.Placements,continuation);
+        assert(missingSnapshots.Count==1&&missingSnapshots[0].Binding!=baseline.Binding,"Continuation captures only members missing from original recovery");
+        var extended=WorkspaceRecovery.Extend(oldUndo,missingSnapshots.Append(baseline with{Bounds=work}),now)!;
+        assert(extended.Created==oldUndo.Created&&extended.Windows.Count==2&&extended.Windows[0]==baseline,"Continuation preserves first snapshot and original expiry");
+        assert(WorkspaceRecovery.Current(oldUndo with{Created=now.AddHours(-24)},now) is not null&&WorkspaceRecovery.Current(oldUndo with{Created=now.AddHours(-24).AddTicks(-1)},now) is null&&WorkspaceRecovery.Current(oldUndo with{Created=now.AddTicks(1)},now) is null,"All recovery operations use identical expiry and reject future timestamps");
+        var newUndo=WorkspaceRecovery.Extend(oldUndo with{Created=now.AddHours(-25)},missingSnapshots,now)!;
+        assert(newUndo.Created==now&&newUndo.Windows.SequenceEqual(missingSnapshots),"Expired original is not revived by a continuation");
         var recovery=new Fake(bounds,third);
         WorkspaceExecution.Apply(plan,recovery,s=>saved=s.ToList(),CancellationToken.None);
         var pending=saved.ToArray();

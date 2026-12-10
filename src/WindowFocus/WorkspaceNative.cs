@@ -172,12 +172,16 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
                         else if(!before.Topmost&&otherTop)Raise(key,restoreMinimized:false);
                         else throw new InvalidOperationException("Original stack band changed.");
                     }
-                    if(!WindowIdentity.IsAlive(other))throw new InvalidOperationException("Original stack neighbor changed.");
+                    if(!WindowIdentity.IsAlive(other)||Native.GetWindow(h,3)!=other.Handle)
+                        throw new InvalidOperationException("Original stack neighbor changed or is not adjacent.");
                 }
                 else throw new InvalidOperationException("Original stack neighbor is unavailable.");
             }
-            else if(before.ZOrder==0&&ZIndex(h)!=0)Raise(key,restoreMinimized:false);
-            else if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Original z-order cannot be verified.");
+            else
+            {
+                if(before.ZOrder==0&&ZIndex(h)!=0)Raise(key,restoreMinimized:false);
+                if(ZIndex(h)!=before.ZOrder)throw new InvalidOperationException("Original z-order cannot be verified.");
+            }
         }
         catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {

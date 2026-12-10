@@ -23,7 +23,7 @@ internal sealed partial class WorkspaceService
         var activeWindow=WorkspacePlanner.PlacedPeers(state,plan,target,Live(data))
             .Where(p=>WindowIdentity.IsAlive(p.Key)).OrderBy(p=>WorkspaceNative.ZIndex(p.Key.Handle)).FirstOrDefault();
         var native=new WorkspaceNative(desktops,profiles,data.Displays);
-        var adapter=new LateAdapter(native,activeWindow?.Key);
+        var adapter=new LateAdapter(native,activeWindow);
         var now=DateTimeOffset.UtcNow;
         var previous=state.Undo is { } undo&&undo.Created<=now&&now-undo.Created<TimeSpan.FromHours(24)?undo:null;
         var original=previous?.Windows??new List<PlacementSnapshot>();
@@ -55,16 +55,24 @@ internal sealed partial class WorkspaceService
         });
         return report;
     }
-    private sealed class LateAdapter(WorkspaceNative native,Identity? active):IWorkspacePlacement
+    private sealed class LateAdapter(WorkspaceNative native,LayoutPlacement? active):IWorkspacePlacement
     {
         public PlacementSnapshot Capture(LayoutPlacement placement)=>native.Capture(placement);
         public bool Changed(PlacementSnapshot before)=>native.Changed(before);
         public void Restore(PlacementSnapshot before)=>native.Restore(before);
         public void Move(LayoutPlacement placement)
         {
-            if(active is not null)native.RequireStackBand(placement.Key,active);
+            if(active is not null)
+            {
+                native.VerifyZoneMember(active);
+                native.RequireStackBand(placement.Key,active.Key);
+            }
             native.Move(placement);
-            if(active is not null)native.Below(placement.Key,active);
+            if(active is not null)
+            {
+                native.VerifyZoneMember(active);
+                native.Below(placement.Key,active.Key);
+            }
         }
     }
 }

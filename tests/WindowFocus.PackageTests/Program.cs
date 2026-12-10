@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Runtime.Loader;
 using Flow.Launcher.Plugin;
 
@@ -84,6 +85,8 @@ public static class Program
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hwnd,out NativeRect rect);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd,uint command);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindowAsync(nint hwnd,int command);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool IsIconic(nint hwnd);
     private static bool Above(nint first,nint second)
     {
         for(int i=0;i<10000&&(second=GetWindow(second,3))!=0;i++)
@@ -393,7 +396,13 @@ public static class Program
                 using(var json=JsonDocument.Parse(File.ReadAllText(portable)))
                     Assert(json.RootElement.GetProperty("Profiles").EnumerateArray().All(p=>p.GetProperty("Binding").ValueKind==JsonValueKind.Null&&p.GetProperty("Application").ValueKind==JsonValueKind.Null),"Portable preset excludes live identifiers and executable paths");
                 var geometryBefore=Position(hwnd);var geometrySecond=Position(secondHwnd);
+                int profileCount=Items(Call("State")!,"Profiles").Count();
+                var portableJson=JsonNode.Parse(File.ReadAllText(portable))!.AsObject();
+                var extraProfile=Guid.NewGuid();
+                portableJson["Profiles"]!.AsArray().Add(new JsonObject{["Id"]=extraProfile.ToString(),["Details"]=new JsonObject{["Alias"]="Unassigned import",["Group"]="",["Favorite"]=false}});
+                File.WriteAllText(portable,portableJson.ToJsonString());
                 var imported=Call("Import",portable)!;
+                Assert(Items(Call("State")!,"Profiles").Count()==profileCount,"Portable import cannot create unrelated unassigned profiles");
                 Assert(Position(hwnd)==geometryBefore&&Position(secondHwnd)==geometrySecond,"Import is draft-only and does not move windows");
                 var firstProfile=(Guid)Call("Name",FindLive(hwnd),"Stack fixture","Test")!;
                 var zone=Items(imported,"Layouts").SelectMany(m=>Items(m,"Zones")).Single(z=>Items(z,"Stack").Cast<Guid>().Contains(profileId));
@@ -434,6 +443,7 @@ public static class Program
                 Call("Draft",latePreset,stackRevision,null);
                 var lateSaved=Call("Save",Property(Call("State")!,"Draft"))!;
                 long lateRevision=(long)Property(lateSaved,"Revision");
+                Assert(Property(Call("State")!,"ActivePreset") is null&&Items(Call("State")!,"LateHandled").Count()==0,"Saving an active preset invalidates its old applied session");
                 string secondBinding=(string)Property(Property(FindLive(secondHwnd),"Key"),"RecordKey");
                 Guid RuleForSecond()=> (Guid)Property(Items(Call("State")!,"IgnoreRules").Single(rule=>(string)Property(rule,"Pattern")==secondBinding),"Id");
                 foreach(var otherRule in Items(Call("State")!,"IgnoreRules").Where(rule=>(string)Property(rule,"Pattern")!=secondBinding).ToArray())
@@ -461,7 +471,46 @@ public static class Program
                 var reboundLate=PendingLate();
                 Assert(!Equals(reboundLate,freshLate),"Rebinding the real HWND requires fresh late approval instead of inheriting old processing");
                 var reboundRect=Position(secondHwnd);
+                bool pendingStackRejected=false;
+                try{Call("Stack",1,null,(Guid?)zoneId);}
+                catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){pendingStackRejected=true;}
+                Assert(pendingStackRejected&&Above(hwnd,secondHwnd)&&Position(secondHwnd)==reboundRect,"Stack navigation cannot bypass pending late confirmation on colocated real HWND");
                 Assert((bool)Property(Call("ApplyLate",reboundLate,true)!,"Complete")&&Position(secondHwnd)==reboundRect,"Fresh rebind approval preserves already matching real geometry");
+                Call("Stack",1,null,(Guid?)zoneId);
+                Assert(Above(secondHwnd,hwnd),"Stack navigation resumes after explicit approval");
+                Assert(SetWindowPos(secondHwnd,0,reboundRect.Left+36,reboundRect.Top+24,0,0,0x15),"Displace already approved stack fixture");
+                PumpUntil(()=>Position(secondHwnd)!=reboundRect,"Displaced approved fixture leaves zone");
+                bool displacedStackRejected=false;
+                try{Call("Stack",-1,null,(Guid?)zoneId);}
+                catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){displacedStackRejected=true;}
+                Assert(displacedStackRejected,"Stack navigation refuses to raise an approved but displaced window");
+
+                // Let Windows choose the natural z-order of the minimized original.
+                // An iconic HWND may refuse SetWindowPos reordering despite returning success.
+                ShowWindowAsync(secondHwnd,7);
+                PumpUntil(()=>IsIconic(secondHwnd),"Original fixture becomes minimized");
+                var minimizedBounds=Property(FindLive(secondHwnd),"Bounds");
+                var minimizedApply=Call("Apply",stackPresetId,lateRevision,CancellationToken.None)!;
+                Assert((bool)Property(minimizedApply,"Complete")&&!IsIconic(secondHwnd),"Explicit Apply restores minimized stack fixture");
+                var beforeUndo=Property(Call("State")!,"Undo");
+                var minimizedOriginal=Items(beforeUndo,"Windows").Single(x=>(string)Property(x,"Binding")==secondBinding);
+                Assert((bool)Property(minimizedOriginal,"Minimized")&&Equals(Property(minimizedOriginal,"Bounds"),minimizedBounds),"Write-ahead snapshot records actual minimized state and normal bounds");
+                var undoErrors=((System.Collections.IEnumerable)Call("Undo")!).Cast<string>().ToArray();
+                var remainingUndo=Property(Call("State")!,"Undo");
+                Assert(IsIconic(secondHwnd),"Undo restores the real minimized show state");
+                var restoredBounds=Property(FindLive(secondHwnd),"Bounds");
+                Assert(new[]{"Left","Top","Right","Bottom"}.All(edge=>Math.Abs((int)Property(restoredBounds,edge)-(int)Property(minimizedBounds,edge))<=8),"Undo restores original normal bounds of minimized fixture");
+                bool retained=remainingUndo is not null&&Items(remainingUndo,"Windows").Any(x=>(string)Property(x,"Binding")==secondBinding);
+                int actualZ=0;
+                for(nint cursor=secondHwnd;actualZ<10000&&(cursor=GetWindow(cursor,3))!=0;)actualZ++;
+                var previousBinding=Property(minimizedOriginal,"PreviousBinding") as string;
+                bool exactOrder=previousBinding is not null?
+                    previousBinding.StartsWith(GetWindow(secondHwnd,3).ToInt64().ToString("X")+":",StringComparison.Ordinal):
+                    actualZ==(int)Property(minimizedOriginal,"ZOrder");
+                if(retained)
+                    Assert(undoErrors.Any(e=>e.StartsWith("Geometry and show state restored; original z-order not verified:",StringComparison.Ordinal)),"Unverifiable minimized z-order explicitly retains recovery entry");
+                else
+                    Assert(exactOrder,"Consumed minimized recovery entry has independently verified original order");
 
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

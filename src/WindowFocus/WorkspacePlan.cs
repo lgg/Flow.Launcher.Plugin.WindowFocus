@@ -24,11 +24,13 @@ internal static class WorkspacePlanner
         return LatePlacements(state,displays,windows).Select(p=>new LateSuggestion(p.ProfileId,p.Key,p.ZoneId!.Value,id,revision,state.ActiveSession,p.MonitorId,p.Target)).ToArray();
     }
     public static IReadOnlyList<LayoutPlacement> PlacedPeers(WorkspaceState state,LayoutPlan plan,LayoutPlacement target,IReadOnlyList<LayoutWindow> windows)
+        =>target.ZoneId is { } zone?PlacedMembers(state,plan,zone,windows).Where(p=>p.Key!=target.Key).ToArray():Array.Empty<LayoutPlacement>();
+    public static IReadOnlyList<LayoutPlacement> PlacedMembers(WorkspaceState state,LayoutPlan plan,Guid zone,IReadOnlyList<LayoutWindow> windows,bool includeMinimized=false)
     {
         var handled=state.LateHandled.ToHashSet(StringComparer.Ordinal);
-        var live=windows.Where(w=>!w.Minimized&&!w.Maximized&&w.Current&&!w.Restricted&&!w.Ignored)
+        var live=windows.Where(w=>(includeMinimized||!w.Minimized)&&!w.Maximized&&w.Current&&!w.Restricted&&!w.Ignored)
             .GroupBy(w=>w.Key).Where(g=>g.Count()==1).ToDictionary(g=>g.Key,g=>g.Single());
-        return plan.Placements.Where(p=>p.ZoneId==target.ZoneId&&p.Key!=target.Key&&handled.Contains(p.Key.RecordKey)&&
+        return plan.Placements.Where(p=>p.ZoneId==zone&&handled.Contains(p.Key.RecordKey)&&
             live.TryGetValue(p.Key,out var w)&&w.MonitorId==p.MonitorId&&Geometry.PlacementMatches(w.Bounds,p.Target)).ToArray();
     }
     public static LayoutPlan Plan(WorkspaceState state,WorkspacePreset preset,IReadOnlyList<DisplayReference> displays,IReadOnlyList<LayoutWindow> windows)
@@ -113,6 +115,17 @@ internal static class WorkspacePlanner
     }
 }
 
+internal sealed class LateBatch
+{
+    private readonly HashSet<LateSuggestion> blocked=new();
+    public void Reset()=>blocked.Clear();
+    public IReadOnlyList<LateSuggestion> Eligible(IReadOnlyList<LateSuggestion> suggestions)
+    {
+        blocked.IntersectWith(suggestions);
+        return suggestions.Where(s=>!blocked.Contains(s)).ToArray();
+    }
+    public void Block(LateSuggestion suggestion)=>blocked.Add(suggestion);
+}
 internal sealed record PlacementResult(Guid ProfileId,string Status,string? Reason=null);
 internal sealed record LayoutReport(IReadOnlyList<PlacementResult> Results,bool Canceled)
 {
@@ -173,7 +186,7 @@ internal static class WorkspaceExecution
             }
         }
         if(changed.Count!=undo.Length)persistUndo(changed);
-        return new(results,canceled);
+        return new(results,canceled||token.IsCancellationRequested);
     }
     public static IReadOnlyList<string> Undo(IReadOnlyList<PlacementSnapshot> snapshots,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persist,CancellationToken token=default)
     {

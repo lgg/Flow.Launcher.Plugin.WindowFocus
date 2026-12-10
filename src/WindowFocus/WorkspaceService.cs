@@ -91,6 +91,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             state.Presets.RemoveAll(p=>p.Id==draft.Preset.Id);
             state.Presets.Add(next);
             state.Draft=null;
+            if(state.ActivePreset==next.Id)ClearActive(state);
         });
         return saved??throw new InvalidOperationException("Preset was not saved.");
     }
@@ -188,6 +189,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
                 long revision=draftBase==draft.BaseRevision&&saved is not null?saved.Revision:draft.BaseRevision;
                 state.Draft=new(WorkspaceGeometry.Assign(draft.Preset,id,null),revision);
             }
+            if(state.ActivePreset is { } active&&!state.Presets.Any(p=>p.Id==active&&p.Revision==state.ActiveRevision))ClearActive(state);
         });
     }
     public void Ignore(OpenWindow candidate,IgnoreKind kind,string? pattern=null)
@@ -265,7 +267,8 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         profiles.EditWorkspace(state=>{
             if(!began){ClearActive(state);state.Undo=null;}
             state.ActivePreset=id;state.ActiveRevision=revision;state.Partial=!report.Complete;state.LatePaused=report.Canceled;
-            state.LateHandled=plan.Placements.Select(p=>p.Key.RecordKey).Distinct().ToList();
+            var attempted=report.Results.Where(r=>r.Status is "Applied" or "Failed").Select(r=>r.ProfileId).ToHashSet();
+            state.LateHandled=plan.Placements.Where(p=>attempted.Contains(p.ProfileId)).Select(p=>p.Key.RecordKey).Distinct().ToList();
             state.SessionStacks=preset.Layouts.SelectMany(m=>m.Zones).Select(z=>(Zone:z,Active:z.Stack.Where(applied.Contains).OrderBy(profileId=>profileId==(preset.Focus is { } focusId&&z.Stack.Contains(focusId)?focusId:z.Active)).LastOrDefault())).Where(x=>x.Active!=Guid.Empty).ToDictionary(x=>x.Zone.Id,x=>x.Active);
         });
         return report;
@@ -293,20 +296,25 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         var zone=selectedZone.HasValue?zones.FirstOrDefault(z=>z.Id==selectedZone):zones.FirstOrDefault(z=>previousId.HasValue&&z.Stack.Contains(previousId.Value));
         if(zone is null&&selectedZone is null&&zones.Length==1)zone=zones[0];
         if(zone is null)throw new InvalidOperationException("Select a window in a stack or choose a stack in Workspace.");
-        var available=zone.Stack.Where(profileId=>state.Profiles.FirstOrDefault(p=>p.Id==profileId) is {Binding:not null} profile &&
-            data.Windows.Any(w=>w.Key.RecordKey==profile.Binding&&w.CurrentDesktop==true&&!w.Restricted&&!data.Ignored(w))).ToArray();
-        if(available.Length<2)throw new InvalidOperationException("Fewer than two stack members are available.");
-        var bindings=available.ToDictionary(profileId=>state.Profiles.First(p=>p.Id==profileId).Binding!,profileId=>profileId);
+        if(direction is not (1 or -1))throw new ArgumentOutOfRangeException(nameof(direction));
+        var live=Live(data);
+        var plan=WorkspacePlanner.Plan(state,preset,data.Displays,live);
+        var members=WorkspacePlanner.PlacedMembers(state,plan,zone.Id,live,includeMinimized:true);
+        var byProfile=members.ToDictionary(p=>p.ProfileId);
+        var available=zone.Stack.Where(byProfile.ContainsKey).ToArray();
+        if(available.Length<2)throw new InvalidOperationException("Fewer than two placed stack members are available. Apply or approve the missing members first.");
+        var bindings=members.ToDictionary(p=>p.Key.RecordKey,p=>p.ProfileId);
         var peers=data.Windows.Where(w=>bindings.ContainsKey(w.Key.RecordKey)).ToArray();
         if(peers.Select(w=>w.Topmost).Distinct().Count()>1)throw new InvalidOperationException("Mixed always-on-top stack cannot be reordered safely.");
         var front=peers.Where(w=>!w.Minimized&&WindowIdentity.IsAlive(w.Key)).OrderBy(w=>WorkspaceNative.ZIndex(w.Key.Handle)).FirstOrDefault();
         var active=front is not null?bindings[front.Key.RecordKey]:state.SessionStacks.GetValueOrDefault(zone.Id,zone.Active??available[0]);
         int index=Array.IndexOf(available,active);
         var next=available[index<0?(direction>0?0:available.Length-1):(index+direction+available.Length)%available.Length];
-        var key=Identity.TryParse(state.Profiles.Single(p=>p.Id==next).Binding!,out var value)?value:null;
-        if(key is null)throw new InvalidOperationException("Window binding is invalid.");
+        var selected=byProfile[next];
         var adapter=new WorkspaceNative(desktops,profiles,data.Displays);
-        adapter.Raise(key,peers.Where(w=>w.Key!=key).Select(w=>w.Key).ToArray());
+        adapter.VerifyZoneMember(selected,allowMinimized:true);
+        adapter.Raise(selected.Key,peers.Where(w=>w.Key!=selected.Key).Select(w=>w.Key).ToArray());
+        adapter.VerifyZoneMember(selected);
         profiles.EditWorkspace(s=>s.SessionStacks[zone.Id]=next);
         return next;
     }
@@ -334,7 +342,8 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
         WorkspacePreset? imported=null;
         profiles.EditWorkspace(state=>{
             var mapping=new Dictionary<Guid,Guid>();
-            foreach(var profile in bundle.Profiles)
+            var assigned=bundle.Preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToHashSet();
+            foreach(var profile in bundle.Profiles.Where(p=>assigned.Contains(p.Id)))
             {
                 var local=state.Profiles.FirstOrDefault(p=>p.Id==profile.Id);
                 var mapped=local is null?profile.Id:local.Details==profile.Details?local.Id:Guid.NewGuid();

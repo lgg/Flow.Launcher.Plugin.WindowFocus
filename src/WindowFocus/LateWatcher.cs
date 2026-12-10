@@ -11,6 +11,7 @@ internal sealed class LateWatcher : IDisposable
     private readonly DispatcherTimer timer;
     private readonly Native.WinEvent callback;
     private readonly HashSet<LateSuggestion> notified=new();
+    private readonly LateBatch batch=new();
     private (Guid Id,long Revision,Guid Session,LatePolicy Policy)? configuration;
     private nint showHook,foregroundHook;
     private bool running,dirty,disposed;
@@ -30,7 +31,7 @@ internal sealed class LateWatcher : IDisposable
         {
             Detach();
             configuration=next;
-            notified.Clear();
+            notified.Clear();batch.Reset();
             if(next is not null)
             {
                 showHook=Native.SetWinEventHook(0x8002,0x8002,0,callback,0,0,2);
@@ -75,18 +76,23 @@ internal sealed class LateWatcher : IDisposable
                     return count==0?"":$"{count} window(s) await layout approval in Workspace Inbox.";
                 }
                 int applied=0,failed=0;
-                foreach(var suggestion in suggestions.Take(4))
+                var eligible=batch.Eligible(suggestions);
+                foreach(var suggestion in eligible.Take(4))
                 {
                     if(profiles.LateConfiguration!=configuration)break;
-                    try{var report=workspace.ApplyLate(suggestion,false);if(report.Complete)applied++;else failed++;}
-                    catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.IO.IOException){failed++;}
+                    try
+                    {
+                        var report=workspace.ApplyLate(suggestion,false);
+                        if(report.Complete)applied++;else failed++;
+                    }
+                    catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.IO.IOException or UnauthorizedAccessException or ArgumentException or System.IO.InvalidDataException)
+                    {
+                        batch.Block(suggestion);
+                        failed++;
+                    }
                 }
-                if(suggestions.Count>4&&profiles.LateConfiguration==configuration)
-                {
-                    var handled=workspace.State().LateHandled.ToHashSet(StringComparer.Ordinal);
-                    if(suggestions.Take(4).Any(s=>handled.Contains(s.Key.RecordKey)))dirty=true;
-                }
-                return applied+failed==0?"":$"Late windows: {applied} applied, {failed} failed. Open Workspace for details.";
+                if(eligible.Count>4&&profiles.LateConfiguration==configuration)dirty=true;
+                return applied+failed==0?"":$"Late windows: {applied} applied, {failed} failed. Open Workspace to approve or reapply.";
             });
             if(!disposed&&message.Length>0)notify(message);
         }

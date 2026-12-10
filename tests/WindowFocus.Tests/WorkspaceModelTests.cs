@@ -21,6 +21,7 @@ internal static class WorkspaceModelTests
         assert(merged.Rect==new NormalRect(0,0,1,1),"Merge contiguous grid");
         var split=WorkspaceGeometry.Split(merged,true,.25);
         assert(split.First.Rect.Width==.25&&split.Second.Rect.X==.25,"Split merged grid");
+        Reject(()=>WorkspaceGeometry.Split(new(Guid.NewGuid(),new(.5,0,Math.BitIncrement(.5)-.5,1),new()),true,.1),assert,"Split rejects a child smaller than representable geometry");
         var capture=NormalRect.Capture(new(-1100,-800,-500,-350),work);
         assert(capture.ToPixels(work)==new Area(-1001,-700,-500,-350),"Capture clips spanning windows");
         Reject(()=>new NormalRect(double.NaN,0,1,1).ToPixels(work),assert,"Reject nonfinite geometry");
@@ -59,6 +60,15 @@ internal static class WorkspaceModelTests
         for(int i=0;i<150;i++)ws.RememberDisplays(new[]{new DisplayReference("session:"+i,"Current",work,work,true,false)});
         assert(ws.Displays.Count==3&&ws.Displays.Any(d=>d.Id=="display")&&ws.Displays.Any(d=>d.Id=="outside")&&ws.Displays.Any(d=>d.Id=="session:149"),"Monitor history retains referenced disconnected displays without leaking session-only IDs");
         ws.Validate();
+        var history=new WorkspaceState();
+        for(int i=0;i<150;i++)
+        {
+            string displayId="offline:"+i;
+            history.Presets.Add(new(Guid.NewGuid(),"Saved "+i,1,new(){new(displayId,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1))}));
+            history.RememberDisplays(new[]{new DisplayReference(displayId,"Saved",work,work,true,false)});
+        }
+        history.Validate();
+        assert(history.Displays.Count==150,"Display limit is aggregate-safe across many individually valid presets");
         ws.Profiles.Add(ws.Profiles[0]);
         Reject(ws.Validate,assert,"Reject duplicate durable IDs");
         string folder=Path.Combine(Path.GetTempPath(),"WindowFocus-workspace-"+Guid.NewGuid().ToString("N"));

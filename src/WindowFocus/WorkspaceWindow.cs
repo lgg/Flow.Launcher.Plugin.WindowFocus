@@ -106,7 +106,7 @@ internal sealed partial class WorkspaceWindow : Window
         selected=draft is not null?initial.State.Presets.FirstOrDefault(p=>p.Id==draft.Preset.Id):
             initial.State.Presets.FirstOrDefault(p=>p.Id==initial.State.ActivePreset)??initial.State.Presets.FirstOrDefault();
         dark=darkTheme();highContrast=SystemParameters.HighContrast;
-        DialogTheme.Apply(this,dark);ApplyWorkspaceTheme();Navigate(section);
+        DialogTheme.Apply(this,dark);ApplyControlStyles();Navigate(section);
     }
     private void OnSystemThemeChanged(object? sender,PropertyChangedEventArgs args)
     {
@@ -117,7 +117,7 @@ internal sealed partial class WorkspaceWindow : Window
         if(closed)return;
         bool next=darkTheme(),contrast=SystemParameters.HighContrast;
         if(next==dark&&contrast==highContrast)return;
-        dark=next;highContrast=contrast;DialogTheme.Apply(this,dark);ApplyWorkspaceTheme();Render();
+        dark=next;highContrast=contrast;DialogTheme.Apply(this,dark);ApplyControlStyles();Render();
     }
     public void Navigate(string section)
     {
@@ -141,16 +141,25 @@ internal sealed partial class WorkspaceWindow : Window
     private Button Add(Panel parent,string label,Func<Task> action,bool enabled=true,bool primary=false)
     {
         var b=new Button{Content=label,Margin=new Thickness(0,0,6,6),Padding=new Thickness(12,7,12,7),MinHeight=32,IsEnabled=enabled,HorizontalContentAlignment=HorizontalAlignment.Center};
-        if(primary)b.SetResourceReference(StyleProperty,"WorkspacePrimaryButton");
+        b.SetResourceReference(StyleProperty,primary?"WorkspacePrimaryButton":typeof(Button));
         AutomationProperties.SetName(b,label);b.Click+=async (_,_)=>await Safe(action);parent.Children.Add(b);return b;
     }
     private void Choice<T>(Panel panel,string name,IEnumerable<T> choices,T current,Func<T,Task> action)
     {
         Label(panel,name);
         var combo=new ComboBox{ItemsSource=choices.ToArray(),SelectedItem=current,Margin=new Thickness(0,2,0,8),MinHeight=32};
+        combo.SetResourceReference(StyleProperty,typeof(ComboBox));
+        combo.ItemContainerStyle=(Style)Resources[typeof(ComboBoxItem)];
         AutomationProperties.SetName(combo,name);
         combo.SelectionChanged+=async (_,_)=>{if(combo.SelectedItem is T next)await Safe(async ()=>{try{await action(next);}catch{Render();throw;}});};
         panel.Children.Add(combo);
+    }
+    private void ApplyControlStyles()
+    {
+        windows.SetResourceReference(StyleProperty,typeof(ListBox));
+        filter.SetResourceReference(StyleProperty,typeof(TextBox));
+        mapScroll.SetResourceReference(StyleProperty,"WorkspaceScroll");
+        cancel.SetResourceReference(StyleProperty,typeof(Button));
     }
     private Task Safe(Func<Task> action)
     {

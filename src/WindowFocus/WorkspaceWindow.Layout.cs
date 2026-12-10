@@ -30,7 +30,9 @@ internal sealed partial class WorkspaceWindow
         root.Children.Add(body);
         foreach(var width in new[]{new GridLength(250),new GridLength(12),new GridLength(1,GridUnitType.Star),new GridLength(12),new GridLength(290)})
         {var col=new ColumnDefinition{Width=width};panels.Add(col);body.ColumnDefinitions.Add(col);}
-        ConfigureFrame(leftFrame,left);ConfigureFrame(rightFrame,new ScrollViewer{Content=right,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+        var inspectorScroll=new ScrollViewer{Content=right,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Top};
+        inspectorScroll.SetResourceReference(StyleProperty,"WorkspaceScroll");
+        ConfigureFrame(leftFrame,left);ConfigureFrame(rightFrame,inspectorScroll);
         ConfigureFrame(mapFrame,mapHost);
         Grid.SetColumn(leftFrame,0);Grid.SetColumn(mapFrame,2);Grid.SetColumn(rightFrame,4);
         body.Children.Add(leftFrame);body.Children.Add(mapFrame);body.Children.Add(rightFrame);
@@ -101,6 +103,7 @@ internal sealed partial class WorkspaceWindow
             {
                 var caption=new TextBlock{Text="Layout",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};caption.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");chooser.Children.Add(caption);
                 var pick=new ComboBox{ItemsSource=options,DisplayMemberPath="Name",SelectedItem=options.FirstOrDefault(p=>p.Id==Current?.Id),MinWidth=220,MaxWidth=420,HorizontalAlignment=HorizontalAlignment.Left,MinHeight=32};
+                pick.SetResourceReference(StyleProperty,typeof(ComboBox));pick.ItemContainerStyle=(Style)Resources[typeof(ComboBoxItem)];
                 AutomationProperties.SetName(pick,"Current layout");
                 pick.SelectionChanged+=async (_,_)=>{if(pick.SelectedItem is WorkspacePreset p&&p.Id!=Current?.Id)await Safe(()=>Select(p));};
                 chooser.Children.Add(pick);
@@ -133,12 +136,13 @@ internal sealed partial class WorkspaceWindow
     {
         var head=new StackPanel();Label(head,"Your layouts",17);Hint(head,"Select a layout to view its actions.");DockAtTop(head);
         var presets=new ListBox{HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        presets.SetResourceReference(StyleProperty,typeof(ListBox));
         var options=LayoutOptions();
         foreach(var preset in options)
         {
             var row=new StackPanel();Label(row,preset.Name,16);
             Hint(row,draft?.Preset.Id==preset.Id?"Unsaved draft":preset.Id==data.State.ActivePreset?"Applied layout":$"{preset.Layouts.Count} displays · {preset.Layouts.Sum(m=>m.Zones.Sum(z=>z.Stack.Count))} windows");
-            var item=new ListBoxItem{Content=row,Tag=preset};presets.Items.Add(item);
+            var item=new ListBoxItem{Content=row,Tag=preset};item.SetResourceReference(StyleProperty,typeof(ListBoxItem));presets.Items.Add(item);
             if(preset.Id==Current?.Id)presets.SelectedItem=item;
         }
         AutomationProperties.SetName(presets,"Saved presets");

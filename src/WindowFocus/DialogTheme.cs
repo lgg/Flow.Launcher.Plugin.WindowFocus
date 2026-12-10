@@ -121,6 +121,7 @@ internal static class DialogTheme
                 DwmSetWindowAttribute(hwnd,19,ref value,sizeof(int));
         }
         if(new WindowInteropHelper(window).Handle==0)window.SourceInitialized+=(_,_)=>Caption();else Caption();
+        WorkspaceWindow.ApplyIsolatedTheme(window,dark);
     }
 
     private static SolidColorBrush Brush(string hex)

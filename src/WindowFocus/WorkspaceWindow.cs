@@ -14,7 +14,10 @@ namespace WindowFocus;
 
 internal sealed partial class WorkspaceWindow : Window
 {
-    private sealed record InventoryRow(OpenWindow? Live,DurableProfile? Profile,string Label,string Status);
+    private sealed record InventoryRow(OpenWindow? Live,DurableProfile? Profile,string Label,string Status)
+    {
+        public Profile Details=>Live?.Local?.Details??Profile?.Details??new();
+    }
     private readonly WorkspaceService service;
     private readonly StaWorker worker;
     private readonly Func<bool> darkTheme;
@@ -220,16 +223,17 @@ internal sealed partial class WorkspaceWindow : Window
         foreach(var w in data.Windows)
         {
             var profile=data.Profile(w);
-            bool ignored=data.Ignored(w),named=profile is {Details.Alias.Length:>0},assigned=profile is not null&&AssignedHere(profile.Id);
+            var details=w.Local?.Details??profile?.Details??new Profile();
+            bool ignored=data.Ignored(w),named=details.Alias.Length>0,assigned=profile is not null&&AssignedHere(profile.Id);
             var states=new List<string>{named?"Named":"Unnamed",assigned?"Assigned":"Unassigned"};
             if(late.Contains(w.Key.RecordKey))states.Add("Late window suggestion");
-            if(data.New(w))states.Add("New");if((w.Restricted||w.Key.Started<=0))states.Add("Restricted");if(ignored)states.Add("Ignored");
+            if(data.New(w))states.Add("New");if((w.Restricted||w.Key.Started<=0))states.Add("Read-only");if(ignored)states.Add("Ignored");
             if(w.CurrentDesktop!=true)states.Add("Other / unknown desktop");
             bool show=inventoryFilter switch{"Ignored"=>ignored,"Inbox"=>!ignored&&(data.New(w)||!named||late.Contains(w.Key.RecordKey)),"Named"=>!ignored&&named,
                 "Unnamed"=>!ignored&&!named,"New"=>!ignored&&data.New(w),"Assigned"=>!ignored&&assigned,"Unassigned"=>!ignored&&!assigned,
-                "Restricted"=>!ignored&&(w.Restricted||w.Key.Started<=0),"Unavailable" or "Needs matching"=>false,_=>!ignored};
+                "Read-only"=>!ignored&&(w.Restricted||w.Key.Started<=0),"Unavailable" or "Needs matching"=>false,_=>!ignored};
             if(!show)continue;
-            rows.Add(new(w,profile,named?profile!.Details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(profile is {Details.Group.Length:>0}?" · "+profile.Details.Group:"")));
+            rows.Add(new(w,profile,named?details.Alias:w.Title,$"{string.Join(" · ",states)} · {w.App} · M{w.Monitor?.Number.ToString()??"?"} · {w.Title} · {w.Bounds.Width}×{w.Bounds.Height} @ {w.Bounds.Left},{w.Bounds.Top}"+(details.Group.Length>0?" · "+details.Group:"")));
         }
         if(inventoryFilter is "All" or "Unavailable" or "Needs matching" or "Inbox")
             foreach(var p in data.State.Profiles.Where(p=>!data.Visible(p)&&!data.Ignored(p)))
@@ -242,12 +246,12 @@ internal sealed partial class WorkspaceWindow : Window
         {
             var stack=new StackPanel();
             stack.Children.Add(new TextBlock{Text=row.Label,TextTrimming=TextTrimming.CharacterEllipsis,FontWeight=FontWeights.SemiBold,FontSize=13});
-            if(row.Profile is {Details.Group.Length:>0} grouped)
+            if(row.Details.Group.Length>0)
             {
-                var group=new TextBlock{Text=grouped.Details.Group,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,2,0,0)};
+                var group=new TextBlock{Text=row.Details.Group,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(0,2,0,0)};
                 group.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceAccent");stack.Children.Add(group);
             }
-            var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted?" · Restricted":row.Profile is null?" · Unnamed":AssignedHere(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
+            var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted||live.Key.Started<=0?" · Read-only":row.Details.Alias.Length==0?" · Unnamed":row.Profile is null?" · Local name":AssignedHere(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
             var meta=new TextBlock{Text=summary,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Margin=new Thickness(0,3,0,0)};
             meta.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");stack.Children.Add(meta);
             var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=TileTip(row.Status),HorizontalContentAlignment=HorizontalAlignment.Stretch};
@@ -263,7 +267,8 @@ internal sealed partial class WorkspaceWindow : Window
         RenderProperties();if(view=="Workspace"&&(showLive||Current is null))RenderMap();
     }
     private bool CanAct(InventoryRow row)=>row.Live is { } live&&!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0;
-    private bool CanRename(InventoryRow row)=>CanAct(row)||row.Live is null&&row.Profile is not null;
+    private bool CanEditLocal(InventoryRow row)=>row.Live is { } live&&live.ObservationId!=Guid.Empty&&!data.Ignored(live);
+    private bool CanRename(InventoryRow row)=>CanEditLocal(row)||row.Live is null&&row.Profile is not null;
     private ContextMenu WindowMenu(InventoryRow row)
     {
         var menu=new ContextMenu{Style=(Style)Resources[typeof(ContextMenu)]};
@@ -280,7 +285,7 @@ internal sealed partial class WorkspaceWindow : Window
         {
             Item("Rename",()=>RenameRow(row),CanRename(row));
             Item("Focus window",()=>FocusRow(row),CanAct(row)&&row.Live?.CurrentDesktop==true);
-            Item("Ignore this window",()=>IgnoreOne(row),CanAct(row));
+            Item("Ignore this window",()=>IgnoreOne(row),CanEditLocal(row));
             Item("Ignore by rule…",()=>IgnoreByRule(row),row.Live is not null);
             if(view=="Workspace"&&Current is not null&&!showLive)
                 Item("Assign to selected zone",()=>zoneId is { } destination?Assign(row,destination):throw new InvalidOperationException("Select a zone on the map first."),CanAct(row)||row.Live is null&&row.Profile is not null);
@@ -376,8 +381,9 @@ internal sealed partial class WorkspaceWindow : Window
                 {
                     var rect=NormalRect.Capture(window.Bounds,display.Work);
                     var profile=data.Profile(window);
-                    string name=profile is {Details.Alias.Length:>0}?ProfileLabel(profile):window.Title;
-                    string? group=profile?.Details.Group;
+                    var details=window.Local?.Details??profile?.Details??new Profile();
+                    string name=details.Alias.Length>0?details.Alias:window.Title;
+                    string? group=details.Group;
                     bool active=windows.SelectedItem is ListBoxItem{Tag:InventoryRow selectedRow}&&selectedRow.Live?.Key==window.Key;
                     double tileW=Math.Max(1,rect.Width*ww-2),tileH=Math.Max(1,rect.Height*wh-2);
                     var tile=new Border{BorderBrush=Outline(active),BorderThickness=new Thickness(active?2:1.5),Background=Fill(active),CornerRadius=new CornerRadius(4),Width=tileW,Height=tileH,ClipToBounds=true,ToolTip=TileTip(name+(string.IsNullOrWhiteSpace(group)?"":"\n"+group)),

@@ -343,6 +343,36 @@ public static class Program
                 }
                 Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Workspace browsing does not mark unnamed foreign windows");
                 Assert(Execute(RunQuery("windows").Single()),"Open Windows for quick ignore test");
+                var unmarkedRow=FindRow(editor,SecondFixtureTitle);
+                var rawRow=unmarkedRow.Tag;
+                var rawLive=rawRow.GetType().GetProperty("Live")!.GetValue(rawRow)!;
+                var restrictedLive=rawLive.GetType().GetMethod("<Clone>$")!.Invoke(rawLive,null)!;
+                restrictedLive.GetType().GetProperty("Restricted")!.SetValue(restrictedLive,true);
+                var restrictedRow=Activator.CreateInstance(rawRow.GetType(),BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new object?[]{restrictedLive,null,SecondFixtureTitle,"Read-only"},null)!;
+                var restrictedMenu=(ContextMenu)editor.GetType().GetMethod("WindowMenu",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(editor,new[]{restrictedRow})!;
+                Assert(restrictedMenu.Items.OfType<MenuItem>().Single(m=>Equals(m.Header,"Rename")).IsEnabled&&restrictedMenu.Items.OfType<MenuItem>().Single(m=>Equals(m.Header,"Ignore this window")).IsEnabled&&!restrictedMenu.Items.OfType<MenuItem>().Single(m=>Equals(m.Header,"Focus window")).IsEnabled,"Read-only row enables local metadata actions but not native focus");
+                var localService=entry.GetField("workspace",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
+                void LocalName(string alias,string group)
+                {
+                    var method=localService.GetType().GetMethod("NameLocal")!;
+                    ((Task)workerRun.Invoke(worker,new object[]{(Action)(()=>method.Invoke(localService,new object[]{rawLive,alias,group})),CancellationToken.None})!).GetAwaiter().GetResult();
+                }
+                LocalName("Local VPN alias","Network");
+                Assert(RunQuery("Local VPN alias",true).Any(r=>r.Title=="Local VPN alias"),"Unmarked real window gets a searchable local alias without binding");
+                Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Local naming never writes a marker to the real HWND");
+                Assert(Execute(RunQuery("windows").Single()),"Refresh local metadata in Workspace");
+                var localRow=FindRow(editor,"Local VPN alias");
+                ActionFor(localRow,"Ignore this window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Local VPN alias")),"Ignore unmarked real window without binding");
+                Assert(!RunQuery("Local VPN alias",true).Any(r=>r.Title=="Local VPN alias")&&GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Unmarked ignore excludes Flow search without writing a marker");
+                var localShow=Descendants(editor).OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="Show");
+                localShow.SelectedItem="Ignored";
+                PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().Any(row=>RowNamed(row,"Local VPN alias")),"Ignored filter contains locally excluded unmarked window");
+                ActionFor(FindRow(editor,"Local VPN alias"),"Restore window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Local VPN alias")),"Restore locally excluded unmarked window");
+                Assert(RunQuery("Local VPN alias",true).Any(r=>r.Title=="Local VPN alias")&&GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Local restore retains alias without writing a marker");
+                LocalName("","");
+                Assert(Execute(RunQuery("windows").Single()),"Return to normal inventory after local metadata test");
                 var namedRow=FindRow(editor,"Package Test Alias");
                 ActionFor(namedRow,"Ignore this window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 PumpUntil(()=>Inventory(editor).IsEnabled&&Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Quick ignore removes the named live window without an unavailable duplicate");

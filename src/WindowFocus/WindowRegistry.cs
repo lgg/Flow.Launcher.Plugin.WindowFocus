@@ -4,10 +4,12 @@ using System.Runtime.InteropServices;
 
 namespace WindowFocus;
 
-internal sealed record OpenWindow(Identity Key,string Title,string App,string? Path,Area Bounds,Monitor? Monitor,Guid DesktopId,bool? CurrentDesktop,bool Minimized,bool Maximized,bool Lost,bool Topmost,string WindowClass="",bool Restricted=false);
+internal sealed record OpenWindow(Identity Key,string Title,string App,string? Path,Area Bounds,Monitor? Monitor,Guid DesktopId,bool? CurrentDesktop,bool Minimized,bool Maximized,bool Lost,bool Topmost,string WindowClass="",bool Restricted=false,Guid ObservationId=default,LocalWindowInfo? Local=null);
 internal sealed class WindowRegistry
 {
     private readonly DesktopService desktops;
+    public ObservedWindows Observations {get;}=new();
+    public OpenWindow Decorate(OpenWindow w)=>w with{Local=Observations.Get(w.ObservationId,w.Key)};
     public IReadOnlyDictionary<string,int> LastExclusions {get;private set;}=new Dictionary<string,int>();
     public WindowRegistry(DesktopService desktops) => this.desktops=desktops;
     public static IReadOnlyList<Monitor> Monitors()
@@ -88,6 +90,7 @@ internal sealed class WindowRegistry
             }
         });
         LastExclusions=excluded;
-        return result;
+        var observations=Observations.Reconcile(result.Select(w=>new ObservationEvidence(w.Key,w.Path??w.App,w.WindowClass)));
+        return result.Select(w=>w with{ObservationId=observations[w.Key.Handle]}).ToArray();
     }
 }

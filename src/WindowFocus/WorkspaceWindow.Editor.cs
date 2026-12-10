@@ -291,9 +291,13 @@ internal sealed partial class WorkspaceWindow
     private Task RenameSelected()=>RenameRow(Row());
     private async Task RenameRow(InventoryRow row)
     {
-        var input=Editor.Edit("Name window",row.Label,new[]{("Alias",row.Profile?.Details.Alias??""),("Group",row.Profile?.Details.Group??"")},dark);
+        var input=Editor.Edit("Name window",row.Label+(row.Live is { } observed&&(observed.Restricted||observed.Key.Started<=0)?" · Local name only":""),new[]{("Alias",row.Details.Alias),("Group",row.Details.Group)},dark);
         if(input is null)return;
-        if(row.Live is { } live)await worker.RunAsync(()=>service.Name(live,input[0],input[1]),Token);
+        if(row.Live is { } live)
+        {
+            if(live.Restricted||live.Key.Started<=0)await worker.RunAsync(()=>service.NameLocal(live,input[0],input[1]),Token);
+            else await worker.RunAsync(()=>service.Name(live,input[0],input[1]),Token);
+        }
         else if(row.Profile is { } profile)await worker.RunAsync(()=>service.RenameProfile(profile.Id,input[0],input[1]),Token);
         changed();await Refresh();
     }
@@ -362,7 +366,7 @@ internal sealed partial class WorkspaceWindow
             await Edit(WorkspaceGeometry.Assign(preset,existingId,destination));changed();await Refresh();return;
         }
         if(row.Live is not { } unnamed)throw new InvalidOperationException("Window unavailable.");
-        var input=Editor.Edit("Assign window","Confirm the identity and optionally enter a private name.",new[]{("Alias",""),("Group","")},dark);
+        var input=Editor.Edit("Assign window","Confirm the identity and optionally enter a private name.",new[]{("Alias",row.Details.Alias),("Group",row.Details.Group)},dark);
         if(input is null)return;
         var current=Current??throw new InvalidOperationException("Create a preset first.");
         long revision=draft?.BaseRevision??selected?.Revision??0;
@@ -414,7 +418,7 @@ internal sealed partial class WorkspaceWindow
     private async Task IgnoreByRule(InventoryRow row)
     {
         var live=row.Live??throw new InvalidOperationException("Select a live window.");
-        var kinds=Enum.GetValues<IgnoreKind>().Where(k=>k!=IgnoreKind.LiveWindow||CanAct(row)).ToArray();
+        var kinds=Enum.GetValues<IgnoreKind>().Where(k=>k!=IgnoreKind.LiveWindow||CanEditLocal(row)).ToArray();
         int index=Pick("Ignore window","Choose rule scope. All matching windows will be excluded from normal search and layout execution.",kinds.Select(k=>k switch{IgnoreKind.LiveWindow=>"This window only",IgnoreKind.Application=>"Application",IgnoreKind.Class=>"Window class",_=>"Title pattern"}).ToArray());
         if(index<0)return;
         string? pattern=null;
@@ -440,7 +444,7 @@ internal sealed partial class WorkspaceWindow
     {
         var live=row.Live??throw new InvalidOperationException("Select an ignored live window.");
         var rules=data.MatchingRules(live);
-        if(rules.Count==0)throw new InvalidOperationException("No matching ignore rules. Refresh.");
+        if(rules.Count==0&&live.Local?.Ignored!=true)throw new InvalidOperationException("No matching ignore rules. Refresh.");
         if(rules.Any(r=>r.Kind!=IgnoreKind.LiveWindow))
         {
             string detail="This window is excluded by a broader rule. Restoring it removes the following matching rules and may also restore other windows:\n"+

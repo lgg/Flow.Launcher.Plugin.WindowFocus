@@ -11,6 +11,7 @@
     <Compile Include="../../src/WindowFocus/Geometry.cs" Link="Geometry.cs" />
     <Compile Include="../../src/WindowFocus/Search.cs" Link="Search.cs" />
     <Compile Include="../../src/WindowFocus/Identity.cs" Link="Identity.cs" />
+    <Compile Include="../../src/WindowFocus/ObservedWindows.cs" Link="ObservedWindows.cs" />
     <Compile Include="../../src/WindowFocus/WindowIdentity.cs" Link="WindowIdentity.cs" />
     <Compile Include="../../src/WindowFocus/Native.cs" Link="Native.cs" />
     <Compile Include="../../src/WindowFocus/Profiles.cs" Link="Profiles.cs" />

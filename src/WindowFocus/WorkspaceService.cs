@@ -155,7 +155,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     public void NameLocal(OpenWindow candidate,string alias,string group)
     {
         var live=ObserveCurrent(candidate);
-        var details=new Profile(alias.Trim(),group.Trim(),LocalNameDetails(live).Favorite);
+        var details=new Profile(alias.Trim(),group.Trim(),(live.Local?.Details??profiles.Get(live.Key)).Favorite);
         if(details.Alias.Length>120||details.Group.Length>120)throw new InvalidOperationException("Name and group must be at most 120 characters.");
         var existing=profiles.ReadWorkspace().Profiles.FirstOrDefault(p=>live.Key.Marker>0&&p.Binding==live.Key.RecordKey);
         if(existing is not null)
@@ -179,7 +179,7 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             if(index<0){WorkspaceMatching.ResetBindingState(state,id,null,bound.Key.RecordKey);state.Profiles.Add(profile);}
             else state.Profiles[index]=profile;
         });
-        observations.Edit(live.ObservationId,live.Key,x=>x with{Details=null});
+        if(live.ObservationId!=Guid.Empty)observations.Edit(live.ObservationId,live.Key,x=>x with{Details=null});
         return id;
     }
     public void RenameProfile(Guid id,string alias,string group)

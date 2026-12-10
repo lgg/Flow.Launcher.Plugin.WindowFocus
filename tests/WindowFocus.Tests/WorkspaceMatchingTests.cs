@@ -4,6 +4,19 @@ internal static class WorkspaceMatchingTests
 {
     public static void Run(Action<bool,string> assert)
     {
+        var observations=new ObservedWindows();
+        var unknown=new Identity(9,20,30,0,0);
+        var evidence=new ObservationEvidence(unknown,"Happ","WindowClass");
+        var observed=observations.Reconcile(new[]{evidence})[unknown.Handle];
+        observations.Edit(observed,unknown,x=>x with{Details=new Profile("VPN","Network"),Ignored=true});
+        assert(observations.Reconcile(new[]{evidence})[unknown.Handle]==observed&&observations.Get(observed,unknown).Details?.Alias=="VPN"&&observations.Get(observed,unknown).Ignored,"Read-only metadata needs no marker or process start time");
+        observations.Edit(observed,unknown,x=>x with{Ignored=false});
+        assert(!observations.Get(observed,unknown).Ignored&&observations.Get(observed,unknown).Details?.Group=="Network","Restore retains the private alias and group");
+        observations.Reconcile(Array.Empty<ObservationEvidence>());
+        var replacement=observations.Reconcile(new[]{evidence})[unknown.Handle];
+        assert(replacement!=observed&&observations.Get(replacement,unknown)==new LocalWindowInfo(),"Disappearance retires local metadata instead of transferring it to a reused HWND");
+        bool stale=false;try{observations.Edit(observed,unknown,x=>x with{Ignored=true});}catch(InvalidOperationException){stale=true;}
+        assert(stale,"Stale observation cannot modify the replacement window's metadata");
         var first=new Identity(10,20,30,40,50);
         var second=new Identity(11,20,30,40,51);
         var a=new DurableProfile(Guid.NewGuid(),new Profile("Work"),first.RecordKey,"chrome","Chrome_WidgetWin_1");

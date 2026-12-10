@@ -191,7 +191,9 @@ internal sealed partial class WorkspaceWindow
         {Hint(right,"Select a window to see available actions.");return;}
         Label(right,row.Label,17);Hint(right,row.Status);
         bool eligible=row.Live is { } live&&!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0;
-        Add(right,"Rename",RenameSelected,eligible||row.Live is null&&row.Profile is not null,primary:true);
+        Add(right,"Rename",RenameSelected,CanRename(row),primary:true);
+        if(row.Live is { } local&&(local.Restricted||local.Key.Started<=0))
+            Hint(right,"Read-only window · Local name and ignore are available. Moving or focusing is restricted by Windows.");
         Add(right,"Focus window",FocusSelected,eligible&&row.Live?.CurrentDesktop==true);
         Label(right,"Profile",16);
         Add(right,"Bind / rebind",BindSelected,row.Profile is not null);
@@ -201,7 +203,7 @@ internal sealed partial class WorkspaceWindow
         if(row.Live is { } ignoredLive&&data.Ignored(ignoredLive))Add(right,"Restore window",()=>RestoreOne(row),primary:true);
         else
         {
-            Add(right,"Ignore this window",()=>IgnoreOne(row),eligible);
+            Add(right,"Ignore this window",()=>IgnoreOne(row),CanEditLocal(row));
             Add(right,"Ignore by rule…",IgnoreSelected,row.Live is not null);
         }
         if(view=="Inbox")Add(right,"Approve late window",ApproveLate,row.Live is not null&&WorkspaceService.Suggestions(data).Any(s=>s.Key==row.Live.Key));

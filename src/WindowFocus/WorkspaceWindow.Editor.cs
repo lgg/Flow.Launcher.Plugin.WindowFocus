@@ -13,12 +13,135 @@ internal sealed partial class WorkspaceWindow
     {
         if(closed)return;
         right.Children.Clear();
-        Label(right,Current?.Name??"Workspace",18);
-        if(Current is not { } preset){Label(right,"Select or create a preset. Editing never moves live windows.");Add(right,"Undo last Apply",UndoApply);return;}
-        var actions=new WrapPanel();right.Children.Add(actions);
-        Add(actions,"Save preset",Save);Add(actions,"Apply saved",Apply);Add(actions,"Discard draft",Discard);
-        Add(actions,"Undo edit",()=>EditHistory(true));Add(actions,"Redo edit",()=>EditHistory(false));Add(actions,"Undo Apply",UndoApply);
-        Label(right,draft is null?"Saved layout":"Draft (autosaved, not applied)");
+        if(view=="Presets"){RenderPresetDetails();return;}
+        if(view!="Workspace"){RenderWindowDetails();return;}
+        if(Current is not { } preset)
+        {
+            Label(right,"Start here",19);
+            Hint(right,"Create a layout to organize windows across your monitors, or capture an existing arrangement of named windows.");
+            Label(right,"1 · Choose a layout",16);Hint(right,"Use New or Capture above.");
+            Label(right,"2 · Assign windows",16);Hint(right,"Drag a window from the list onto a zone, or select a window and a target zone.");
+            Label(right,"3 · Save and apply",16);Hint(right,"Saving only stores your layout. Applying is what moves real windows.");
+            return;
+        }
+        if(showLive)
+        {
+            Label(right,"Live view",19);Hint(right,"This is a read-only view of your current desktop.");
+            var liveDisplay=data.Displays.FirstOrDefault(d=>d.Id==monitorId);
+            if(liveDisplay is not null){Label(right,liveDisplay.Name,16);Hint(right,$"{liveDisplay.Bounds.Width} × {liveDisplay.Bounds.Height}");}
+            Add(right,"Edit layout",()=>{showLive=false;Render();return Task.CompletedTask;},primary:true);
+            return;
+        }
+        var assigned=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToArray();
+        Label(right,zoneId.HasValue?"Zone":monitorId is not null?"Display":"Layout details",19);
+        var display=MapDisplays().FirstOrDefault(d=>d.Id==monitorId);
+        if(display is null)
+        {
+            Hint(right,"Select a display or zone on the map to edit it.");
+            Add(right,"Choose display",ChooseDisplay,MapDisplays().Count>0,primary:true);
+            Label(right,"Layout",16);Hint(right,$"{preset.Layouts.Count} displays · {assigned.Length} assigned windows");
+        }
+        else
+        {
+            Label(right,display.Name,16);
+            Hint(right,$"{display.Bounds.Width} × {display.Bounds.Height}"+(data.Displays.Any(d=>d.Id==display.Id)?"":" · Disconnected"));
+            var layout=preset.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
+            if(layout is null)
+            {
+                Hint(right,"This display is not part of the layout yet.");
+                Add(right,"Add display",()=>Edit(preset with{Layouts=preset.Layouts.Append(new(display.Id,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1))).ToList()}),primary:true);
+            }
+            else
+            {
+                var zone=layout.Zones.FirstOrDefault(z=>z.Id==zoneId);
+                if(zone is null)
+                {
+                    zoneId=null;
+                    Hint(right,"Choose a zone to assign windows or change its size.");
+                    Add(right,"Choose zone",()=>ChooseZone(layout),layout.Zones.Count>0,primary:true);
+                    Add(right,"Change grid",()=>GridEdit(layout));
+                    if(!data.Displays.Any(d=>d.Id==display.Id))Add(right,"Remap disconnected display",()=>Remap(layout));
+                    Add(right,monitorOptions?"Hide display options":"More display options",()=>{monitorOptions=!monitorOptions;RenderProperties();return Task.CompletedTask;});
+                    if(monitorOptions)RenderMonitorOptions(layout);
+                }
+                else RenderZoneDetails(preset,layout,zone);
+            }
+            Add(right,"Choose another display",ChooseDisplay,MapDisplays().Count>0);
+        }
+        Label(right,"Layout settings",16);
+        var history=Actions(right);
+        Add(history,"Undo edit",()=>EditHistory(true),undoEdits.Count>0);
+        Add(history,"Redo edit",()=>EditHistory(false),redoEdits.Count>0);
+        Add(right,advancedOptions?"Hide advanced settings":"Advanced settings",()=>{advancedOptions=!advancedOptions;RenderProperties();return Task.CompletedTask;});
+        if(advancedOptions)RenderAdvancedOptions(preset,assigned);
+    }
+    private Task ChooseDisplay()
+    {
+        var displays=MapDisplays();
+        int i=Pick("Choose display","Select the display to edit.",displays.Select(d=>d.Name).ToArray());
+        if(i>=0){monitorId=displays[i].Id;zoneId=null;monitorOptions=zoneOptions=false;RenderMap();RenderProperties();}
+        return Task.CompletedTask;
+    }
+    private Task ChooseZone(MonitorLayout layout)
+    {
+        int i=Pick("Choose zone","Select a zone to edit.",layout.Zones.Select((z,index)=>$"Zone {index+1} · {z.Stack.Count} windows").ToArray());
+        if(i>=0){if(zoneId!=layout.Zones[i].Id){dropMode="Stack";zoneOptions=false;}zoneId=layout.Zones[i].Id;RenderMap();RenderProperties();}
+        return Task.CompletedTask;
+    }
+    private void RenderMonitorOptions(MonitorLayout layout)
+    {
+        Choice(right,"Editing mode",Enum.GetValues<LayoutMode>(),layout.Mode,next=>{if(next==LayoutMode.Grid&&layout.Zones.Any(a=>layout.Zones.Any(b=>a.Id!=b.Id&&WorkspaceGeometry.Overlaps(a.Rect,b.Rect))))throw new InvalidOperationException("Overlapping zones cannot enter Grid mode. Adjust them first; no placements were removed.");return ReplaceLayout(layout with{Mode=next});});
+        if(layout.Mode==LayoutMode.Freeform)
+            Choice(right,"Snap to grid",new[]{false,true},layout.Snap,next=>ReplaceLayout(layout with{Snap=next}));
+        Add(right,"Create freeform zone",()=>ReplaceLayout(layout with{Mode=LayoutMode.Freeform,Zones=layout.Zones.Append(new(Guid.NewGuid(),new(.2,.2,.6,.6),new())).ToList()}));
+    }
+    private void RenderZoneDetails(WorkspacePreset preset,MonitorLayout layout,Zone zone)
+    {
+        Label(right,$"Zone {layout.Zones.IndexOf(zone)+1} · {zone.Stack.Count} windows",16);
+        var row=(windows.SelectedItem as ListBoxItem)?.Tag as InventoryRow;
+        bool canAssign=row is not null&&(row.Profile is not null||row.Live is not null)&&
+            (row.Live is not { } live||!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0)&&
+            (row.Profile is not { } profile||!data.Ignored(profile));
+        Hint(right,row is null?"Select a window in the list or drag it here.":$"Selected window: {row.Label}");
+        Add(right,"Assign selected window",AssignSelected,canAssign,primary:true);
+        if(zone.Stack.Count>0)
+            Choice(right,"When occupied",new[]{"Stack","Split","Swap"},dropMode,next=>{dropMode=next;return Task.CompletedTask;});
+        if(zone.Stack.Count==0)Hint(right,"Empty zone. Assigned windows appear here.");
+        else
+        {
+            Label(right,"Assigned windows",16);
+            var stack=new ListBox{MaxHeight=160,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            foreach(var id in zone.Stack)
+                stack.Items.Add(new ListBoxItem{Content=(id==zone.Active?"Active · ":"")+ProfileLabel(id)+(Available(id)?"":" · unavailable"),Tag=id,ToolTip=ProfileLabel(id)});
+            stack.SelectedIndex=0;
+            AutomationProperties.SetName(stack,"Zone stack");right.Children.Add(stack);
+            Guid Member()=>stack.SelectedItem is ListBoxItem{Tag:Guid id}?id:throw new InvalidOperationException("Select a stack member.");
+            var sa=Actions(right);
+            Add(sa,"Set active",()=>ReplaceZone(layout.MonitorId,zone with{Active=Member()}),zone.Stack.Count>1);
+            Add(sa,"Unassign",()=>Edit(WorkspaceGeometry.Assign(preset,Member(),null)));
+            if(zone.Stack.Count>1)
+            {
+                var reorder=Actions(right);Add(reorder,"Move up",()=>Reorder(layout,zone,Member(),-1));Add(reorder,"Move down",()=>Reorder(layout,zone,Member(),1));
+                if(draft is null&&data.State.ActivePreset==preset.Id&&data.State.ActiveRevision==preset.Revision)
+                {
+                    Label(right,"Live stack",16);
+                    if(data.State.SessionStacks.TryGetValue(zone.Id,out var sessionActive))Hint(right,"Last active: "+ProfileLabel(sessionActive));
+                    var liveActions=Actions(right);Add(liveActions,"Previous",()=>LiveStack(zone.Id,-1));Add(liveActions,"Next",()=>LiveStack(zone.Id,1));
+                }
+            }
+        }
+        Add(right,"Back to display",()=>{zoneId=null;zoneOptions=false;RenderMap();RenderProperties();return Task.CompletedTask;});
+        Add(right,zoneOptions?"Hide zone options":"Zone geometry",()=>{zoneOptions=!zoneOptions;RenderProperties();return Task.CompletedTask;});
+        if(zoneOptions)
+        {
+            Add(right,"Coordinates / size (%)",()=>Coordinates(layout,zone));
+            var za=Actions(right);
+            Add(za,"Split left/right",()=>Split(layout,zone,true));Add(za,"Split top/bottom",()=>Split(layout,zone,false));
+            Add(za,"Merge",()=>Merge(layout,zone),layout.Zones.Count>1);Add(za,"Delete zone",()=>DeleteZone(layout,zone));
+        }
+    }
+    private void RenderAdvancedOptions(WorkspacePreset preset,Guid[] assigned)
+    {
         Choice(right,"Outside windows",Enum.GetValues<OutsidePolicy>(),preset.Outside,next=>Edit(preset with{Outside=next,OutsideMonitor=next==OutsidePolicy.Relocate?preset.OutsideMonitor??data.Displays.FirstOrDefault()?.Id:null}));
         if(preset.Outside==OutsidePolicy.Relocate)
         {
@@ -26,53 +149,19 @@ internal sealed partial class WorkspaceWindow
             Add(right,"Outside destination: "+(displays.FirstOrDefault(d=>d.Id==preset.OutsideMonitor)?.Name??"Unavailable"),async ()=>{
                 int i=Pick("Outside destination","Choose a connected monitor.",displays.Select(d=>d.Name).ToArray());
                 if(i>=0)await Edit(preset with{OutsideMonitor=displays[i].Id});
-            });
+            },displays.Length>0);
         }
-        Choice(right,"Missing monitor",Enum.GetValues<MissingMonitorPolicy>(),preset.Missing,next=>Edit(preset with{Missing=next}));
+        Choice(right,"Missing display",Enum.GetValues<MissingMonitorPolicy>(),preset.Missing,next=>Edit(preset with{Missing=next}));
         Choice(right,"Late windows",Enum.GetValues<LatePolicy>(),preset.Late,next=>Edit(preset with{Late=next}));
         Choice(right,"Undo snapshot",new[]{true,false},preset.Undo,next=>Edit(preset with{Undo=next}));
         Add(right,"Gap ("+preset.Gap+" px)",async ()=>{
             var input=Editor.Edit("Layout gap","Pixels between zones",new[]{("Gap",preset.Gap.ToString(CultureInfo.InvariantCulture))},dark);
             if(input is not null)await Edit(preset with{Gap=Number(input[0],0,200)});
         });
-        var assigned=preset.Layouts.SelectMany(m=>m.Zones).SelectMany(z=>z.Stack).ToArray();
         Add(right,"Focus: "+(preset.Focus is { } focus?ProfileLabel(focus):"None"),async ()=>{
             int i=Pick("Focus after Apply","Optional foreground activation after all placements.",new[]{"No focus"}.Concat(assigned.Select(ProfileLabel)).ToArray());
             if(i>=0)await Edit(preset with{Focus=i==0?null:assigned[i-1]});
         });
-        Label(right,"Monitor and zone",17);
-        Add(right,"Select monitor",()=>{var displays=MapDisplays();int i=Pick("Select monitor","Choose a monitor to edit.",displays.Select(d=>d.Name).ToArray());if(i>=0){monitorId=displays[i].Id;zoneId=null;RenderMap();RenderProperties();}return Task.CompletedTask;});
-        var display=MapDisplays().FirstOrDefault(d=>d.Id==monitorId);
-        if(display is null){Label(right,"Select a monitor or zone on the map.");return;}
-        Label(right,display.Name);
-        var layout=preset.Layouts.FirstOrDefault(m=>m.MonitorId==display.Id);
-        if(layout is null){Add(right,"Add monitor layout",()=>Edit(preset with{Layouts=preset.Layouts.Append(new(display.Id,LayoutMode.Grid,1,1,WorkspaceGeometry.Grid(1,1))).ToList()}));return;}
-        if(!data.Displays.Any(d=>d.Id==display.Id))Add(right,"Remap disconnected monitor",()=>Remap(layout));
-        Choice(right,"Editing mode",Enum.GetValues<LayoutMode>(),layout.Mode,next=>{if(next==LayoutMode.Grid&&layout.Zones.Any(a=>layout.Zones.Any(b=>a.Id!=b.Id&&WorkspaceGeometry.Overlaps(a.Rect,b.Rect))))throw new InvalidOperationException("Overlapping zones cannot enter Grid mode. Adjust them first; no placements were removed.");return ReplaceLayout(layout with{Mode=next});});
-        Choice(right,"Snap freeform to grid",new[]{false,true},layout.Snap,next=>ReplaceLayout(layout with{Snap=next}));
-        Add(right,"Grid rows / columns / proportions",()=>GridEdit(layout));
-        Add(right,"Create freeform zone",()=>ReplaceLayout(layout with{Mode=LayoutMode.Freeform,Zones=layout.Zones.Append(new(Guid.NewGuid(),new(.2,.2,.6,.6),new())).ToList()}));
-        Add(right,"Select zone",()=>{int i=Pick("Select zone","Choose a zone using the keyboard or mouse.",layout.Zones.Select(z=>z.Stack.Count+" windows · "+z.Rect).ToArray());if(i>=0){zoneId=layout.Zones[i].Id;RenderMap();RenderProperties();}return Task.CompletedTask;});
-        var zone=layout.Zones.FirstOrDefault(z=>z.Id==zoneId);
-        if(zone is null)return;
-        Label(right,$"Zone · {zone.Stack.Count} windows");
-        if(data.State.ActivePreset==preset.Id&&data.State.ActiveRevision==preset.Revision&&data.State.SessionStacks.TryGetValue(zone.Id,out var sessionActive))Label(right,"Live active: "+ProfileLabel(sessionActive));
-        Add(right,"Coordinates / size (%)",()=>Coordinates(layout,zone));
-        var za=new WrapPanel();right.Children.Add(za);
-        Add(za,"Split left/right",()=>Split(layout,zone,true));Add(za,"Split top/bottom",()=>Split(layout,zone,false));
-        Add(za,"Merge with zone",()=>Merge(layout,zone));Add(za,"Delete zone",()=>DeleteZone(layout,zone));
-        Choice(right,"Drop into occupied zone",new[]{"Stack","Split","Swap"},dropMode,next=>{dropMode=next;return Task.CompletedTask;});
-        var stack=new ListBox{MaxHeight=150};
-        foreach(var id in zone.Stack)
-            stack.Items.Add(new ListBoxItem{Content=(id==zone.Active?"Active · ":"")+ProfileLabel(id)+(Available(id)?"":" · unavailable"),Tag=id});
-        if(stack.Items.Count>0)stack.SelectedIndex=0;
-        AutomationProperties.SetName(stack,"Zone stack");right.Children.Add(stack);
-        Guid Member()=>stack.SelectedItem is ListBoxItem{Tag:Guid id}?id:throw new InvalidOperationException("Select a stack member.");
-        var sa=new WrapPanel();right.Children.Add(sa);
-        Add(sa,"Set active",()=>ReplaceZone(layout.MonitorId,zone with{Active=Member()}));
-        Add(sa,"Up",()=>Reorder(layout,zone,Member(),-1));Add(sa,"Down",()=>Reorder(layout,zone,Member(),1));
-        Add(sa,"Unassign",()=>Edit(WorkspaceGeometry.Assign(preset,Member(),null)));
-        Add(sa,"Previous live",()=>LiveStack(zone.Id,-1));Add(sa,"Next live",()=>LiveStack(zone.Id,1));
     }
     private async Task Select(WorkspacePreset preset)
     {
@@ -83,7 +172,7 @@ internal sealed partial class WorkspaceWindow
             await worker.RunAsync(()=>service.Discard(id),Token);draft=null;changed();
             data=await worker.RunAsync(()=>data.WithState(service.State()),Token);
         }
-        selected=preset;zoneId=null;undoEdits.Clear();redoEdits.Clear();Render();
+        selected=preset;zoneId=null;monitorId=null;showLive=false;advancedOptions=monitorOptions=zoneOptions=false;undoEdits.Clear();redoEdits.Clear();Render();
     }
     private bool ReplaceDraft()=>draft is null||DialogTheme.Message("Replace draft","The unsaved draft will be replaced. Save it first to keep its changes.",dark,true);
     private string? AskName(string heading,string value="")
@@ -100,14 +189,14 @@ internal sealed partial class WorkspaceWindow
     private async Task StartDraft(WorkspacePreset preset)
     {
         await worker.RunAsync(()=>service.Draft(preset,0,data.Displays),Token);
-        draft=new(preset,0);selected=null;zoneId=null;undoEdits.Clear();redoEdits.Clear();changed();await Refresh();
+        draft=new(preset,0);selected=null;zoneId=null;monitorId=null;showLive=false;advancedOptions=monitorOptions=zoneOptions=false;undoEdits.Clear();redoEdits.Clear();changed();await Refresh(false);Navigate("Workspace");
     }
     private async Task Capture()
     {
         if(!ReplaceDraft())return;
         var name=AskName("Capture current named windows","Captured layout");if(name is null)return;
         var preset=await worker.RunAsync(()=>service.Capture(name),Token);
-        draft=new(preset,0);selected=null;zoneId=null;undoEdits.Clear();redoEdits.Clear();changed();await Refresh();
+        draft=new(preset,0);selected=null;zoneId=null;monitorId=null;showLive=false;advancedOptions=monitorOptions=zoneOptions=false;undoEdits.Clear();redoEdits.Clear();changed();await Refresh(false);Navigate("Workspace");
     }
     private async Task Duplicate()
     {
@@ -143,7 +232,7 @@ internal sealed partial class WorkspaceWindow
     {
         var source=undo?undoEdits:redoEdits;var target=undo?redoEdits:undoEdits;
         if(source.Count==0||Current is not { } current)return;
-        var next=source.Peek();await Edit(next,false);source.Pop();target.Push(current);
+        var next=source.Peek();await Edit(next,false);source.Pop();target.Push(current);RenderProperties();
     }
     private async Task Save()
     {
@@ -229,24 +318,32 @@ internal sealed partial class WorkspaceWindow
             preset=preset with{Layouts=preset.Layouts.Select(m=>m.MonitorId==layout.MonitorId?next:m).ToList()};
             layout=next;
         }
-        var zone=layout.Zones.FirstOrDefault(z=>z.Stack.Count==0)??layout.Zones[0];
+        Zone zone;
+        if(layout.Zones.Count==1)zone=layout.Zones[0];
+        else
+        {
+            int i=Pick("Choose target zone","Drop onto a specific zone or choose its destination here.",layout.Zones.Select((z,index)=>$"Zone {index+1} · {z.Stack.Count} windows").ToArray());
+            if(i<0)return;zone=layout.Zones[i];
+        }
         await Assign(row,zone.Id,preset);
     }
     private async Task Assign(InventoryRow row,Guid destination,WorkspacePreset? proposed=null)
     {
         var preset=proposed??Current??throw new InvalidOperationException("Create a preset first.");
         var zone=preset.Layouts.SelectMany(m=>m.Zones).SingleOrDefault(z=>z.Id==destination)??throw new InvalidOperationException("Zone unavailable.");
-        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
-        if(row.Profile is null&&zone.Stack.Count>0&&dropMode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
+        if(row.Live is { } live&&(data.Ignored(live)||live.Restricted||live.Key.Started<=0)||row.Profile is { } ignoredProfile&&data.Ignored(ignoredProfile))throw new InvalidOperationException("Ignored or restricted windows cannot be assigned.");
+        string mode=zoneId==destination?dropMode:"Stack";
+        if(zoneId!=destination)dropMode="Stack";
+        if(row.Profile is null&&zone.Stack.Count>0&&mode=="Swap")throw new InvalidOperationException("Swap requires a profile already assigned to another zone.");
         Guid? profileId=row.Profile?.Id;
         if(profileId is { } existing&&zone.Stack.Contains(existing)){await Edit(preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.Select(z=>z.Id==destination?z with{Active=existing}:z).ToList()}).ToList()});return;}
-        if(zone.Stack.Count>0&&dropMode=="Split")
+        if(zone.Stack.Count>0&&mode=="Split")
         {
             var pair=WorkspaceGeometry.Split(zone,true);
             preset=preset with{Layouts=preset.Layouts.Select(m=>m with{Zones=m.Zones.SelectMany(z=>z.Id==zone.Id?new[]{pair.First,pair.Second}:new[]{z}).ToList()}).ToList()};
             destination=pair.Second.Id;
         }
-        else if(zone.Stack.Count>0&&dropMode=="Swap")
+        else if(zone.Stack.Count>0&&mode=="Swap")
         {
             var old=preset.Layouts.SelectMany(m=>m.Zones).FirstOrDefault(z=>z.Stack.Contains(profileId!.Value));
             if(old is null)throw new InvalidOperationException("Swap requires a window already assigned to another zone.");
@@ -341,7 +438,7 @@ internal sealed partial class WorkspaceWindow
     }
     private void RenderRules(Panel panel)
     {
-        Label(panel,"Ignore rules",17);
+        if(data.State.IgnoreRules.Count==0)Hint(panel,"No ignore rules. Select a window in Windows to create one.");
         foreach(var rule in data.State.IgnoreRules)
         {
             int matching=data.Windows.Count(w=>WorkspaceMatching.IsIgnored(new[]{rule with{Enabled=true}},w.Key,w.Path??w.App,w.WindowClass,w.Title));

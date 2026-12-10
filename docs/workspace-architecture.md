@@ -12,7 +12,7 @@ Late-window processing is disabled unless an applied, unchanged preset explicitl
 
 Portable preset exports include schema, geometry, display references and profile alias/group/favorite. Live HWND bindings, application paths and class evidence are omitted. On import, collisions are remapped, and imported profiles without an existing durable identity must be manually rebound. Import creates a draft, not an applied preset, and does not add profiles unreferenced by the imported layout.
 
-The WPF editor and Flow commands share the same service and worker. The editor supports one instance, persisted drafts, live and proposed map views, keyboard controls, stack operations and monitor remapping. Physical-device checks are in [manual-verification.md](manual-verification.md).
+The WPF editor and Flow commands share the same service and worker. The editor supports one instance, persisted drafts, separate task-focused views (layout editor, preset library, window inventory, Inbox and ignore rules), a contextual inspector, collapsed advanced settings, themed WPF controls, live and proposed map views, keyboard controls, stack operations and monitor remapping. The extracted-package gate checks visible control states and theme behavior, and records actual WPF UI previews separately from the distributable ZIP. Physical-device checks are in [manual-verification.md](manual-verification.md).
 
 ## Release gate
 

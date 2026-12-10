@@ -16,7 +16,7 @@ A [Flow Launcher](https://www.flowlauncher.com/) plugin for multi-monitor worksp
 
 ## Features
 
-- Native visual workspace editor with actual monitor topology, grid/freeform zones and ordered stacks
+- Native visual workspace editor with a focused layout canvas, separate layout library and window management, actual monitor topology, grid/freeform zones and ordered stacks
 - Save, duplicate, import/export and explicitly apply layouts; undo the last applied layout
 - Durable window profiles, Inbox, manual rebinding and configurable ignore rules
 - Search windows by title, app, custom name, group, monitor or virtual desktop
@@ -74,8 +74,8 @@ The separate light/dark editor remains available in plugin settings under **Use 
 ### Workspaces
 
 1. Click each window and use `wf rename` to give it a private name.
-2. Open `wf workspace`. Create a preset or capture the current layout. Select monitors and zones; drag windows from the inventory or use **Assign to zone**. Grid mode supports up to 5×5 cells; Freeform supports movable/resizable rectangles. An occupied zone can stack, split or swap its members.
-3. **Save preset** changes the stored layout only. Drafts are autosaved and restored after closing or restarting. **Apply saved** moves verified windows on the current virtual desktop; `wf layout "Work"` is the quick equivalent. **Undo Apply** attempts to restore their previous placements. The default is to leave unassigned windows alone.
+2. Open `wf workspace`. Choose **New**, **Capture**, or a saved layout. In the **Layout** map, select a display or zone; drag a window from the list or select a window and use **Assign selected window**. The inspector shows only the selected object. Use **Change grid**, **Zone geometry**, or **Advanced settings** for more control. The separate **Live** view is read-only. Grid mode supports up to 5×5 cells; freeform zones can be moved and resized. An occupied selected zone can stack, split or swap its members.
+3. **Save preset** stores your draft without moving windows. Drafts are autosaved and restored after closing or restarting. Once saved, **Apply layout** becomes the primary action; `wf layout "Work"` is the quick equivalent. **Undo Apply** attempts to restore previous placements. Manage, duplicate, import/export or delete layouts in **Presets**; manage names and bindings in **Windows**. The default is to leave unassigned windows alone.
 4. Review `wf inbox` for new, unnamed and unavailable profiles. Rebind a closed window's profile to an explicitly selected live window; similar titles or the same executable never authorize an automatic match. An ignored profile stays visible in the editor but is not moved.
 5. In a stack, inactive windows remain underneath the active member. Use the editor or `wf stack next`/`prev` to switch between placed members. Pending or displaced members must be applied or approved first. When layout Undo is enabled, later stack navigation and approved late placement extend its recovery snapshot. Late-window handling defaults to Manual; Automatic or Confirm is separately enabled per preset.
 

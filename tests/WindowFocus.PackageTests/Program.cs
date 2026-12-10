@@ -4,6 +4,9 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
+using System.Windows.Media.Imaging;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Reflection;
@@ -294,10 +297,28 @@ public static class Program
                 Window Workspace()=>app.Windows.OfType<Window>().Single(w=>w.Title=="Window Focus — Workspace");
                 Assert(Execute(RunQuery("workspace").Single()),"Open native Workspace");
                 var editor=Workspace();
+                static Button? VisibleButton(Window w,string text)=>Descendants(w).OfType<Button>().FirstOrDefault(b=>b.IsVisible&&Equals(b.Content,text));
+                static bool MapVisible(Window w)=>Descendants(w).OfType<ScrollViewer>().Any(v=>v.IsVisible&&AutomationProperties.GetName(v)=="Monitor map");
+                Assert(MapVisible(editor)&&VisibleButton(editor,"Advanced settings") is null&&VisibleButton(editor,"Apply layout") is null&&VisibleButton(editor,"New") is {IsEnabled:true},"Empty workspace shows onboarding and creation actions without irrelevant controls");
+                CaptureWorkspacePreview(editor,"01-start-dark");
                 foreach(var view in new[]{"windows","inbox","unnamed","ignored"})
                 {
                     Assert(Execute(RunQuery(view).Single()),"Open view: "+view);
                     Assert(ReferenceEquals(editor,Workspace()),"Workspace reuses one window");
+                    Assert(!MapVisible(editor)&&VisibleButton(editor,"Apply layout") is null,"Management view hides unrelated layout controls: "+view);
+                    if(view=="windows")
+                    {
+                        var combo=Descendants(editor).OfType<ComboBox>().First(c=>c.IsVisible);
+                        combo.ApplyTemplate();
+                        var toggle=(ToggleButton?)combo.Template.FindName("DropToggle",combo);
+                        Assert(toggle is not null&&(SystemParameters.HighContrast||toggle.Background is SolidColorBrush bg&&bg.Color.R<100),"Dark combo surface is themed instead of a white default");
+                        combo.IsDropDownOpen=true;editor.UpdateLayout();
+                        Assert(combo.IsDropDownOpen,"Themed combo opens using the standard ComboBox contract");
+                        combo.IsDropDownOpen=false;
+                        CaptureWorkspacePreview(editor,"02-windows-dark");
+                    }
+                    if(view=="inbox")CaptureWorkspacePreview(editor,"03-inbox-dark");
+                    if(view=="ignored")CaptureWorkspacePreview(editor,"04-ignored-dark");
                 }
                 Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Workspace browsing does not mark unnamed foreign windows");
                 bool captured=false;
@@ -318,10 +339,43 @@ public static class Program
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Capture and browsing never move real windows");
                 editor.Close();
                 Assert(Execute(RunQuery("workspace").Single())&& !ReferenceEquals(editor,Workspace()),"Closed editor reopens with a fresh instance");
-                Assert(HasDraft()&&Descendants(Workspace()).OfType<TextBlock>().Any(x=>x.Text.Contains("Package fixture layout")),"Persisted draft is restored in the editor");
-                var savePreset=Descendants(Workspace()).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));
+                var restoredPicker=Descendants(Workspace()).OfType<ComboBox>().Single(x=>x.IsVisible&&AutomationProperties.GetName(x)=="Current layout");
+                Assert(HasDraft()&&restoredPicker.SelectedItem is { } restored&&Equals(restored.GetType().GetProperty("Name")?.GetValue(restored),"Package fixture layout"),"Persisted draft is restored and selected in the editor");
+                editor=Workspace();
+                Assert(MapVisible(editor)&&VisibleButton(editor,"Save preset") is {IsEnabled:true}&&VisibleButton(editor,"Apply layout") is null,"Draft offers Save instead of unsafe Apply");
+                Assert(VisibleButton(editor,"Advanced settings") is not null&&!Descendants(editor).OfType<ComboBox>().Any(c=>c.IsVisible&&AutomationProperties.GetName(c)=="Outside windows"),"Advanced layout settings are collapsed by default");
+                var monitorCanvas=(Canvas)Descendants(editor).OfType<ScrollViewer>().Single(v=>v.IsVisible&&AutomationProperties.GetName(v)=="Monitor map").Content;
+                var displayCards=monitorCanvas.Children.OfType<Border>().Select(b=>b.Child).OfType<Canvas>().ToArray();
+                Assert(displayCards.Length>0&&displayCards.All(card=>{
+                    var header=card.Children.OfType<TextBlock>().First();
+                    return card.Children.OfType<Grid>().All(zone=>Canvas.GetTop(zone)>=header.Height);
+                }),"Display headers occupy their own row above all editable zones");
+                var zoneButton=Descendants(editor).OfType<Button>().First(b=>b.IsVisible&&AutomationProperties.GetName(b).StartsWith("Zone ",StringComparison.Ordinal));
+                zoneButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));editor.UpdateLayout();
+                Assert(VisibleButton(editor,"Assign selected window") is not null&&VisibleButton(editor,"Zone geometry") is not null&&VisibleButton(editor,"Coordinates / size (%)") is null,"Selecting a zone exposes assignment and keeps advanced geometry collapsed");
+                CaptureWorkspacePreview(editor,"05-editor-draft-dark");
+                Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Map selection and browsing do not move real windows");
+                var savePreset=Descendants(editor).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));
                 savePreset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                PumpUntil(()=>!HasDraft()&&Descendants(Workspace()).OfType<Button>().Any(b=>Equals(b.Content,"Save preset")&&b.IsEnabled),"Save finishes and clears persisted draft");
+                PumpUntil(()=>!HasDraft()&&VisibleButton(editor,"Apply layout") is {IsEnabled:true},"Save finishes and makes Apply the primary action");
+                Assert(VisibleButton(editor,"Save preset") is null,"Saved layout no longer shows redundant Save");
+                var presetsTab=VisibleButton(editor,"Presets")??throw new InvalidOperationException("Missing preset navigation");
+                presetsTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(()=>!MapVisible(editor)&&VisibleButton(editor,"Open in editor") is {IsEnabled:true},"Preset library has a separate management view");
+                CaptureWorkspacePreview(editor,"06-presets-dark");
+                hostApi.Dark=false;
+                editor.GetType().GetMethod("UpdateTheme",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(editor,null);
+                editor.UpdateLayout();
+                CaptureWorkspacePreview(editor,"07-presets-light");
+                var openLayout=VisibleButton(editor,"Open in editor")??throw new InvalidOperationException("Missing editor action");
+                openLayout.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(()=>MapVisible(editor)&&VisibleButton(editor,"Apply layout") is {IsEnabled:true},"Opening a saved layout restores the editor without applying it");
+                var lightCombo=Descendants(editor).OfType<ComboBox>().First(c=>c.IsVisible);
+                lightCombo.ApplyTemplate();
+                Assert(lightCombo.Template.FindName("DropToggle",lightCombo) is ToggleButton lightToggle&&(SystemParameters.HighContrast||lightToggle.Background is SolidColorBrush lightBg&&lightBg.Color.R>220),"Light combo surface matches the theme");
+                editor.Width=800;editor.Height=600;editor.UpdateLayout();
+                Assert(MapVisible(editor)&&VisibleButton(editor,"Apply layout") is {IsEnabled:true},"Compact editor retains essential actions and map");
+                CaptureWorkspacePreview(editor,"08-editor-light-compact");
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Save persists layout without moving a real window");
                 var quick=RunQuery("layout \"Package fixture layout\"").Single(r=>r.Title.StartsWith("Apply: Package fixture layout",StringComparison.Ordinal));
                 Assert(quick.ContextData is not null&&quick.AsyncAction is not null&& !string.IsNullOrEmpty(quick.RecordKey),"Quick Apply exposes a durable preset result");
@@ -562,6 +616,19 @@ public static class Program
         }
     }
 
+    private static void CaptureWorkspacePreview(Window window,string name)
+    {
+        var directory=Environment.GetEnvironmentVariable("WINDOWFOCUS_UI_PREVIEW_DIR");
+        if(string.IsNullOrWhiteSpace(directory)||window.Content is not FrameworkElement root)return;
+        window.UpdateLayout();
+        int width=(int)Math.Ceiling(root.ActualWidth),height=(int)Math.Ceiling(root.ActualHeight);
+        if(width<=0||height<=0)return;
+        Directory.CreateDirectory(directory);
+        var bitmap=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output=File.Create(Path.Combine(directory,name+".png"));encoder.Save(output);
+    }
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         yield return root;

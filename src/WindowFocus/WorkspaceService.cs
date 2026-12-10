@@ -29,6 +29,7 @@ internal sealed class WorkspaceInventory
             .Select(w=>new WindowEvidence(w.Key,w.Path??w.App,w.WindowClass)).ToArray());
     }
     public bool Ignored(OpenWindow w)=>ignored.Contains(w.Key);
+    public IReadOnlyList<IgnoreRule> MatchingRules(OpenWindow w)=>State.IgnoreRules.Where(r=>r.Enabled&&WorkspaceMatching.IsIgnored(new[]{r},w.Key,w.Path??w.App,w.WindowClass,w.Title)).ToArray();
     public DurableProfile? Profile(OpenWindow w)=>w.Key.Marker==0?null:byBinding.GetValueOrDefault(w.Key.RecordKey);
     public DurableProfile? Profile(Guid id)=>byId.GetValueOrDefault(id);
     public bool Ignored(DurableProfile p)=>p.Binding is { } binding&&ignoredBindings.Contains(binding);
@@ -194,7 +195,13 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
     }
     public void Ignore(OpenWindow candidate,IgnoreKind kind,string? pattern=null)
     {
-        var live=Current(candidate);
+        // Broad rules change settings only; even an elevated window can be excluded
+        // without attempting to write a marker to its HWND.
+        var live=kind==IgnoreKind.LiveWindow?Current(candidate):Read().Windows.FirstOrDefault(w=>
+            w.Key.SameWindow(candidate.Key)&&w.Key.Marker==candidate.Key.Marker&&
+            w.Title==candidate.Title&&w.WindowClass==candidate.WindowClass&&
+            string.Equals(w.Path??w.App,candidate.Path??candidate.App,StringComparison.OrdinalIgnoreCase))
+            ??throw new InvalidOperationException("The selected window changed. Refresh.");
         string value=kind switch{
             IgnoreKind.LiveWindow=>WindowActions.Bind(live).Key.RecordKey,
             IgnoreKind.Application=>live.Path??live.App,
@@ -203,7 +210,24 @@ internal sealed partial class WorkspaceService(Profiles profiles,DesktopService 
             _=>throw new InvalidOperationException("Invalid ignore rule.")
         };
         var rule=new IgnoreRule(Guid.NewGuid(),kind,value);
-        profiles.EditWorkspace(state=>state.IgnoreRules.Add(rule));
+        profiles.EditWorkspace(state=>{
+            if(!state.IgnoreRules.Any(r=>r.Enabled&&r.Kind==rule.Kind&&r.Pattern==rule.Pattern))state.IgnoreRules.Add(rule);
+        });
+    }
+    public void RestoreIgnored(OpenWindow candidate,IReadOnlyList<Guid> expectedRules)
+    {
+        var data=Read();
+        var live=data.Windows.FirstOrDefault(w=>w.Key.SameWindow(candidate.Key)&&
+            (candidate.Key.Marker==0?w.Title==candidate.Title:w.Key.Marker==candidate.Key.Marker));
+        if(live is null)throw new InvalidOperationException("The selected window changed. Refresh.");
+        var rules=data.MatchingRules(live);
+        if(rules.Count==0||!rules.Select(r=>r.Id).ToHashSet().SetEquals(expectedRules))
+            throw new InvalidOperationException("The matching ignore rules changed. Refresh and review them.");
+        profiles.EditWorkspace(state=>{
+            if(rules.Any(rule=>!state.IgnoreRules.Contains(rule)))
+                throw new InvalidOperationException("The ignore rules changed. Refresh.");
+            state.IgnoreRules.RemoveAll(r=>expectedRules.Contains(r.Id));
+        });
     }
     public void SetRule(IgnoreRule rule)=>profiles.EditWorkspace(state=>{
         int index=state.IgnoreRules.FindIndex(r=>r.Id==rule.Id);

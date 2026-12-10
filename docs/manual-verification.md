@@ -44,6 +44,8 @@ Run against Windows 10 22H2 and supported Windows 11 versions with Flow Launcher
 | Two presets sharing a profile | Rename once; both presets use the same profile. Rebind to the exact selected new window, not a same-title neighbor |
 | One, two and four displays | Actual relative positions, portrait/ultrawide, taskbar work areas, negative coordinates; zoom/fit/pan; readable display headers, distinct disconnected displays and adaptive editor columns |
 | Mixed DPI and display reconnect | Normalized geometry scales to current work area; stable IDs preserve mapping; ambiguous/offline monitors explicitly remap or skip |
+| Workspace theme and scrolling | With the real Flow host in both themes, inspect the closed combo, its arrow and open popup, list backgrounds, wheel/track/thumb scrolling, keyboard navigation, context menus and tooltips in all five sections and dialogs. No white-on-white or dark-on-dark content. |
+| Window context menu | Right-click an unselected row or live card: actions target that exact window; quick ignore removes it from normal inventory and search, Ignored restores it. A broader matching rule requires confirmation before removal. Restricted actions are disabled. |
 | Workspace navigation | Workspace, Presets, Windows, Inbox and Ignored show different task-focused content. Advanced settings are collapsed initially; compact/light/dark modes retain essential actions. Draft Save and saved Apply are mutually exclusive primary actions |
 | Grid/freeform | 1×1–5×5, proportions, merge/split, stack/swap, freeform drag/snap, numeric edit and keyboard alternatives; invalid or canceled changes preserve draft |
 | Draft lifecycle | Close/reopen/restart restores draft. Save and discard are distinct; Save never moves live windows |

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Automation;
 using System.Windows.Media.Imaging;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Reflection;
@@ -294,33 +295,66 @@ public static class Program
                 var watcher=entry.GetField("lateWatcher",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(plugin)!;
                 Assert((int)watcher.GetType().GetProperty("HookCount")!.GetValue(watcher)! == 0,"Manual policy installs no additional hooks");
                 var before=Position(hwnd);var secondBefore=Position(secondHwnd);
+                // Reproduce a host with conflicting implicit styles instead of testing only a clean WPF application.
+                var hostileTypes=new[]{typeof(ListBox),typeof(ListBoxItem),typeof(ComboBox),typeof(ComboBoxItem),typeof(ToggleButton),typeof(ScrollViewer),typeof(ScrollBar),typeof(ContextMenu),typeof(MenuItem)};
+                foreach(var type in hostileTypes)
+                {
+                    var hostile=new Style(type);
+                    hostile.Setters.Add(new Setter(Control.BackgroundProperty,Brushes.White));
+                    hostile.Setters.Add(new Setter(Control.ForegroundProperty,Brushes.White));
+                    var template=new ControlTemplate(type){VisualTree=new FrameworkElementFactory(typeof(Border))};
+                    hostile.Setters.Add(new Setter(Control.TemplateProperty,template));
+                    app.Resources[type]=hostile;
+                }
                 Window Workspace()=>app.Windows.OfType<Window>().Single(w=>w.Title=="Window Focus — Workspace");
                 Assert(Execute(RunQuery("workspace").Single()),"Open native Workspace");
                 var editor=Workspace();
                 static Button? VisibleButton(Window w,string text)=>Descendants(w).OfType<Button>().FirstOrDefault(b=>b.IsVisible&&Equals(b.Content,text));
                 static bool MapVisible(Window w)=>Descendants(w).OfType<ScrollViewer>().Any(v=>v.IsVisible&&AutomationProperties.GetName(v)=="Monitor map");
+                static ListBox Inventory(Window w)=>Descendants(w).OfType<ListBox>().Single(v=>v.IsVisible&&AutomationProperties.GetName(v).StartsWith("Window inventory",StringComparison.Ordinal));
+                static bool RowNamed(ListBoxItem row,string name)=>Descendants(row).OfType<TextBlock>().Any(x=>x.Text==name);
+                static ListBoxItem FindRow(Window w,string name)=>Inventory(w).Items.OfType<ListBoxItem>().Single(row=>RowNamed(row,name));
+                static MenuItem ActionFor(ListBoxItem row,string title)=>row.ContextMenu.Items.OfType<MenuItem>().Single(m=>Equals(m.Header,title));
                 Assert(MapVisible(editor)&&VisibleButton(editor,"Advanced settings") is null&&VisibleButton(editor,"Apply layout") is null&&VisibleButton(editor,"New") is {IsEnabled:true},"Empty workspace shows onboarding and creation actions without irrelevant controls");
+                VerifyWorkspaceControls(editor,true);
                 CaptureWorkspacePreview(editor,"01-start-dark");
                 foreach(var view in new[]{"windows","inbox","unnamed","ignored"})
                 {
                     Assert(Execute(RunQuery(view).Single()),"Open view: "+view);
                     Assert(ReferenceEquals(editor,Workspace()),"Workspace reuses one window");
                     Assert(!MapVisible(editor)&&VisibleButton(editor,"Apply layout") is null,"Management view hides unrelated layout controls: "+view);
+                    VerifyWorkspaceControls(editor,true);
                     if(view=="windows")
                     {
-                        var combo=Descendants(editor).OfType<ComboBox>().First(c=>c.IsVisible);
-                        combo.ApplyTemplate();
-                        var toggle=(ToggleButton?)combo.Template.FindName("DropToggle",combo);
-                        Assert(toggle is not null&&(SystemParameters.HighContrast||toggle.Background is SolidColorBrush bg&&bg.Color.R<100),"Dark combo surface is themed instead of a white default");
-                        combo.IsDropDownOpen=true;editor.UpdateLayout();
-                        Assert(combo.IsDropDownOpen,"Themed combo opens using the standard ComboBox contract");
-                        combo.IsDropDownOpen=false;
+                        VerifyInventoryScroll(Inventory(editor));
+                        var row=FindRow(editor,"Package Test Alias");
+                        Assert(Descendants(row).OfType<TextBlock>().Any(x=>x.Text=="Package Test Group"),"Named inventory row displays its group on a separate line");
+                        var contextMenu=row.ContextMenu;
+                        Assert(ActionFor(row,"Rename").IsEnabled&&ActionFor(row,"Focus window").IsEnabled&&ActionFor(row,"Ignore this window").IsEnabled,"Right-click menu exposes actions for the exact eligible row");
+                        contextMenu.PlacementTarget=row;contextMenu.IsOpen=true;
+                        PumpUntil(()=>contextMenu.IsOpen&&contextMenu.ActualWidth>0,"Context menu opens in conflicting host");
+                        Assert(SystemParameters.HighContrast||contextMenu.Background is SolidColorBrush menuBg&&menuBg.Color.R<100,"Context popup uses a dark surface");
+                        Assert(ActionFor(row,"Rename").Template is not null&&ActionFor(row,"Rename").Template.FindName("MenuChrome",ActionFor(row,"Rename")) is Border,"Context popup has its own rendered item template");
+                        contextMenu.IsOpen=false;
                         CaptureWorkspacePreview(editor,"02-windows-dark");
                     }
-                    if(view=="inbox")CaptureWorkspacePreview(editor,"03-inbox-dark");
-                    if(view=="ignored")CaptureWorkspacePreview(editor,"04-ignored-dark");
+                    if(view=="inbox"){VerifyInventoryScroll(Inventory(editor));CaptureWorkspacePreview(editor,"03-inbox-dark");}
+                    if(view=="ignored"){VerifyInventoryScroll(Inventory(editor));CaptureWorkspacePreview(editor,"04-ignored-dark");}
                 }
                 Assert(GetProp(secondHwnd,"lgg.WindowFocus.A1F70BC16D534EACB73128390F864DF2")==0,"Workspace browsing does not mark unnamed foreign windows");
+                Assert(Execute(RunQuery("windows").Single()),"Open Windows for quick ignore test");
+                var namedRow=FindRow(editor,"Package Test Alias");
+                ActionFor(namedRow,"Ignore this window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                PumpUntil(()=>Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Quick ignore removes the named live window without an unavailable duplicate");
+                Assert(!RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Quick ignore excludes the same window from Flow search");
+                var show=Descendants(editor).OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="Show");
+                show.SelectedItem="Ignored";
+                PumpUntil(()=>Inventory(editor).Items.OfType<ListBoxItem>().Any(row=>RowNamed(row,"Package Test Alias")),"Ignored filter displays the exact excluded window");
+                var ignoredRow=FindRow(editor,"Package Test Alias");
+                ActionFor(ignoredRow,"Restore window").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                PumpUntil(()=>Inventory(editor).Items.OfType<ListBoxItem>().All(row=>!RowNamed(row,"Package Test Alias")),"Restore action removes the matching exact-window ignore rule");
+                Assert(RunQuery("Package Test Alias",true).Any(r=>r.Title=="Package Test Alias"),"Restored window is searchable again");
+                Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Quick ignore and restore do not move real windows");
                 bool captured=false;
                 Assert(Execute(RunQuery("capture").Single(),()=>{
                     var dialog=app.Windows.OfType<Window>().FirstOrDefault(w=>w.Title=="Capture current named windows");
@@ -353,6 +387,9 @@ public static class Program
                 var zoneButton=Descendants(editor).OfType<Button>().First(b=>b.IsVisible&&AutomationProperties.GetName(b).StartsWith("Zone ",StringComparison.Ordinal));
                 zoneButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));editor.UpdateLayout();
                 Assert(VisibleButton(editor,"Assign selected window") is not null&&VisibleButton(editor,"Zone geometry") is not null&&VisibleButton(editor,"Coordinates / size (%)") is null,"Selecting a zone exposes assignment and keeps advanced geometry collapsed");
+                VerifyWorkspaceControls(editor,true);
+                var tileLabel=Descendants(editor).OfType<TextBlock>().FirstOrDefault(t=>t.Text=="Package Test Alias"&&t.TextAlignment==TextAlignment.Center);
+                Assert(tileLabel is not null&&tileLabel.TextWrapping==TextWrapping.Wrap,"Map window title is centered and supports wrapping");
                 CaptureWorkspacePreview(editor,"05-editor-draft-dark");
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Map selection and browsing do not move real windows");
                 var savePreset=Descendants(editor).OfType<Button>().Single(b=>Equals(b.Content,"Save preset"));
@@ -366,16 +403,23 @@ public static class Program
                 hostApi.Dark=false;
                 editor.GetType().GetMethod("UpdateTheme",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(editor,null);
                 editor.UpdateLayout();
+                VerifyWorkspaceControls(editor,false);
                 CaptureWorkspacePreview(editor,"07-presets-light");
                 var openLayout=VisibleButton(editor,"Open in editor")??throw new InvalidOperationException("Missing editor action");
                 openLayout.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 PumpUntil(()=>MapVisible(editor)&&VisibleButton(editor,"Apply layout") is {IsEnabled:true},"Opening a saved layout restores the editor without applying it");
-                var lightCombo=Descendants(editor).OfType<ComboBox>().First(c=>c.IsVisible);
-                lightCombo.ApplyTemplate();
-                Assert(lightCombo.Template.FindName("DropToggle",lightCombo) is ToggleButton lightToggle&&(SystemParameters.HighContrast||lightToggle.Background is SolidColorBrush lightBg&&lightBg.Color.R>220),"Light combo surface matches the theme");
+                VerifyWorkspaceControls(editor,false);
                 editor.Width=800;editor.Height=600;editor.UpdateLayout();
                 Assert(MapVisible(editor)&&VisibleButton(editor,"Apply layout") is {IsEnabled:true},"Compact editor retains essential actions and map");
                 CaptureWorkspacePreview(editor,"08-editor-light-compact");
+                foreach(var section in new[]{"windows","inbox","ignored"})
+                {
+                    Assert(Execute(RunQuery(section).Single()),"Open light management section: "+section);
+                    VerifyWorkspaceControls(editor,false);
+                    VerifyInventoryScroll(Inventory(editor));
+                    CaptureWorkspacePreview(editor,"09-"+section+"-light");
+                }
+                foreach(var type in hostileTypes)app.Resources.Remove(type);
                 Assert(Position(hwnd)==before&&Position(secondHwnd)==secondBefore,"Save persists layout without moving a real window");
                 var quick=RunQuery("layout \"Package fixture layout\"").Single(r=>r.Title.StartsWith("Apply: Package fixture layout",StringComparison.Ordinal));
                 Assert(quick.ContextData is not null&&quick.AsyncAction is not null&& !string.IsNullOrEmpty(quick.RecordKey),"Quick Apply exposes a durable preset result");
@@ -616,6 +660,68 @@ public static class Program
         }
     }
 
+    private static void VerifyWorkspaceControls(Window window,bool dark)
+    {
+        window.UpdateLayout();
+        static bool Surface(Brush? brush,bool night)=>SystemParameters.HighContrast||brush is SolidColorBrush solid&&(night?solid.Color.R<100:solid.Color.R>210);
+        foreach(var list in Descendants(window).OfType<ListBox>().Where(x=>x.IsVisible))
+        {
+            list.ApplyTemplate();
+            Assert(list.Template.FindName("ListSurface",list) is Border surface&&Surface(surface.Background,dark),"Actual list surface uses the "+(dark?"dark":"light")+" theme");
+            Assert(list.Template.FindName("InventoryScroll",list) is ScrollViewer scroll&&scroll.Template is not null&&scroll.Template.FindName("PART_ScrollContentPresenter",scroll) is ScrollContentPresenter,"Inventory scroll uses its own working template parts");
+        }
+        foreach(var combo in Descendants(window).OfType<ComboBox>().Where(x=>x.IsVisible&&x.IsEnabled).ToArray())
+        {
+            combo.ApplyTemplate();
+            var toggle=combo.Template.FindName("DropToggle",combo) as ToggleButton??throw new InvalidOperationException("Missing dropdown toggle");
+            toggle.ApplyTemplate();
+            var chrome=toggle.Template.FindName("ToggleChrome",toggle) as Border??throw new InvalidOperationException("Missing actual dropdown chrome");
+            Assert(Surface(chrome.Background,dark)&&chrome.ActualWidth>=combo.ActualWidth-2&&chrome.ActualHeight>=25,"Closed dropdown renders a full-width themed border");
+            var arrow=VisualChildren(chrome).OfType<System.Windows.Shapes.Path>().Single();
+            Assert(arrow.ActualWidth>0&&arrow.TranslatePoint(new Point(0,0),chrome).X>chrome.ActualWidth/2,"Dropdown arrow is rendered on the right, separate from the selection");
+            toggle.SetCurrentValue(ToggleButton.IsCheckedProperty,true);
+            PumpUntil(()=>combo.IsDropDownOpen,"Dropdown toggle actually opens the popup");
+            var popup=combo.Template.FindName("PART_Popup",combo) as Popup??throw new InvalidOperationException("Missing dropdown popup");
+            PumpUntil(()=>popup.IsOpen&&popup.Child is FrameworkElement element&&element.ActualWidth>0,"Dropdown popup is laid out");
+            Assert(popup.Child is Border drop&&Surface(drop.Background,dark)&&Math.Abs(drop.ActualWidth-combo.ActualWidth)<=2,"Open popup has matching theme and width");
+            combo.IsDropDownOpen=false;
+            window.UpdateLayout();
+        }
+    }
+    private static IEnumerable<DependencyObject> VisualChildren(DependencyObject root)
+    {
+        yield return root;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            foreach(var child in VisualChildren(VisualTreeHelper.GetChild(root,i)))yield return child;
+    }
+    private static void VerifyInventoryScroll(ListBox list)
+    {
+        double oldHeight=list.Height;
+        var added=Enumerable.Range(0,32).Select(i=>new ListBoxItem{Content="Scroll fixture "+i,Style=list.TryFindResource(typeof(ListBoxItem)) as Style}).ToArray();
+        foreach(var row in added)list.Items.Add(row);
+        try
+        {
+            list.Height=140;list.UpdateLayout();
+            var scroll=list.Template.FindName("InventoryScroll",list) as ScrollViewer??throw new InvalidOperationException("Missing inventory scroll");
+            scroll.UpdateLayout();
+            Assert(scroll.ScrollableHeight>100&&scroll.ViewportHeight>0,"Long inventory has a real bounded vertical viewport");
+            var bar=scroll.Template.FindName("PART_VerticalScrollBar",scroll) as ScrollBar??throw new InvalidOperationException("Missing vertical scroll bar");
+            bar.ApplyTemplate();
+            Assert(bar.IsVisible&&bar.Template.FindName("PART_Track",bar) is Track track&&track.Thumb is {ActualWidth:>0,ActualHeight:>0},"Vertical scrollbar has a visible draggable thumb");
+            scroll.ScrollToTop();scroll.UpdateLayout();
+            scroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,0,-120){RoutedEvent=UIElement.MouseWheelEvent});
+            PumpUntil(()=>scroll.VerticalOffset>0,"Wheel scroll advances the actual inventory");
+            scroll.ScrollToBottom();scroll.UpdateLayout();
+            PumpUntil(()=>Math.Abs(scroll.VerticalOffset-scroll.ScrollableHeight)<1,"Inventory scroll reaches the last row");
+            Assert(Math.Abs(bar.Value-scroll.VerticalOffset)<1,"Scroll thumb tracks the actual content offset");
+            scroll.ScrollToTop();
+        }
+        finally
+        {
+            foreach(var row in added)list.Items.Remove(row);
+            list.Height=oldHeight;list.UpdateLayout();
+        }
+    }
     private static void CaptureWorkspacePreview(Window window,string name)
     {
         var directory=Environment.GetEnvironmentVariable("WINDOWFOCUS_UI_PREVIEW_DIR");

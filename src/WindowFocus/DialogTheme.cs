@@ -73,7 +73,7 @@ internal static class DialogTheme
         inputBorder.SetValue(Border.BorderThicknessProperty,new TemplateBindingExtension(Control.BorderThicknessProperty));
         inputBorder.SetValue(Border.CornerRadiusProperty,new CornerRadius(4));
         var scroll=new FrameworkElementFactory(typeof(ScrollViewer),"PART_ContentHost");
-        scroll.SetValue(FrameworkElement.StyleProperty,null);
+        scroll.SetResourceReference(FrameworkElement.StyleProperty,"WorkspaceScroll");
         scroll.SetValue(Control.BackgroundProperty,Brushes.Transparent);
         scroll.SetValue(FrameworkElement.MarginProperty,new TemplateBindingExtension(Control.PaddingProperty));
         inputBorder.AppendChild(scroll);

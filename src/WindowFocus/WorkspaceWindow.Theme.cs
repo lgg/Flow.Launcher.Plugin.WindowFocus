@@ -55,16 +55,14 @@ internal sealed partial class WorkspaceWindow
    <Grid Background="{TemplateBinding Background}">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Row="0" Grid.Column="0" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" CanContentScroll="{TemplateBinding CanContentScroll}" Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+    <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Grid.Row="0" Grid.Column="0" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" CanContentScroll="{TemplateBinding CanContentScroll}" Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
     <ScrollBar x:Name="PART_VerticalScrollBar" Style="{StaticResource WorkspaceScrollBar}" Grid.Column="1" Orientation="Vertical" Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}" Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
     <ScrollBar x:Name="PART_HorizontalScrollBar" Style="{StaticResource WorkspaceScrollBar}" Grid.Row="1" Orientation="Horizontal" Maximum="{TemplateBinding ScrollableWidth}" ViewportSize="{TemplateBinding ViewportWidth}" Value="{Binding HorizontalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}" Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}"/>
    </Grid>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="ScrollViewer" BasedOn="{StaticResource WorkspaceScroll}"/>
- <Style TargetType="TextBlock">
-  <Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/>
- </Style>
+ <Style TargetType="TextBlock"/>
  <Style TargetType="Button">
   <Setter Property="OverridesDefaultStyle" Value="True"/>
   <Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/>
@@ -78,7 +76,7 @@ internal sealed partial class WorkspaceWindow
    <Setter.Value>
     <ControlTemplate TargetType="Button">
      <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
-      <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+      <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True" TextElement.Foreground="{TemplateBinding Foreground}"/>
      </Border>
      <ControlTemplate.Triggers>
       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource WorkspaceAccent}"/><Setter TargetName="Chrome" Property="BorderThickness" Value="2"/></Trigger>
@@ -142,6 +140,10 @@ internal sealed partial class WorkspaceWindow
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <Style TargetType="ToolTip">
+  <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="Background" Value="{DynamicResource WorkspaceSurface}"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="BorderBrush" Value="{DynamicResource WorkspaceLine}"/><Setter Property="Padding" Value="9"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"/></Border></ControlTemplate></Setter.Value></Setter>
+ </Style>
  <Style TargetType="ContextMenu">
   <Setter Property="OverridesDefaultStyle" Value="True"/><Setter Property="Background" Value="{DynamicResource WorkspaceSurface}"/><Setter Property="Foreground" Value="{DynamicResource WorkspaceText}"/><Setter Property="BorderBrush" Value="{DynamicResource WorkspaceLine}"/><Setter Property="Padding" Value="5"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/></Border></ControlTemplate></Setter.Value></Setter>
@@ -173,4 +175,16 @@ internal sealed partial class WorkspaceWindow
         foreach(System.Collections.DictionaryEntry entry in styles)resources[entry.Key]=entry.Value;
     }
     private void OwnStyle(FrameworkElement element,object key)=>element.SetResourceReference(StyleProperty,key);
+    private void CopyPopupColors(FrameworkElement popup)
+    {
+        foreach(var key in new[]{"WorkspaceSurface","WorkspaceLine","WorkspaceText","WorkspaceHover","WorkspaceAccent","WorkspaceSelected","WorkspaceScrollThumb","WorkspaceScrollTrack"})
+            popup.Resources[key]=Resources[key];
+    }
+    private ToolTip TileTip(string text)
+    {
+        var tip=new ToolTip{Style=(Style)Resources[typeof(ToolTip)]};
+        CopyPopupColors(tip);
+        tip.Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,MaxWidth=340,Foreground=(Brush)Resources["WorkspaceText"]};
+        return tip;
+    }
 }

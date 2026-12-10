@@ -14,7 +14,7 @@ internal sealed partial class WorkspaceWindow
         if(closed)return;
         right.Children.Clear();
         if(view=="Presets"){RenderPresetDetails();return;}
-        if(view!="Workspace"){RenderWindowDetails();return;}
+        if(view!="Workspace"||inventoryFilter=="Ignored"){RenderWindowDetails();return;}
         if(Current is not { } preset)
         {
             Label(right,"Start here",19);
@@ -394,7 +394,9 @@ internal sealed partial class WorkspaceWindow
         var accept=new Button{Content="Confirm",IsDefault=true,Margin=new Thickness(4),Padding=new Thickness(10,6,10,6)};
         accept.Click+=(_,_)=>{if(list.SelectedIndex>=0)dialog.DialogResult=true;};
         controls.Children.Add(new Button{Content="Cancel",IsCancel=true,Margin=new Thickness(4),Padding=new Thickness(10,6,10,6)});controls.Children.Add(accept);
-        DialogTheme.Apply(dialog,dark);return dialog.ShowDialog()==true?list.SelectedIndex:-1;
+        DialogTheme.Apply(dialog,dark);
+        list.Style=(Style)dialog.Resources[typeof(ListBox)];list.ItemContainerStyle=(Style)dialog.Resources[typeof(ListBoxItem)];
+        return dialog.ShowDialog()==true?list.SelectedIndex:-1;
     }
     private async Task UnbindSelected()
     {

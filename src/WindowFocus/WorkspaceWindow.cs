@@ -212,7 +212,7 @@ internal sealed partial class WorkspaceWindow : Window
     }
     private void RenderInventory()
     {
-        if(closed)return;
+        if(closed||view=="Presets")return;
         renderingInventory=true;
         var old=(windows.SelectedItem as ListBoxItem)?.Tag as InventoryRow;
         windows.Items.Clear();var rows=new List<InventoryRow>();var matches=data.Matches().ToDictionary(m=>m.ProfileId);
@@ -250,7 +250,7 @@ internal sealed partial class WorkspaceWindow : Window
             var summary=row.Live is { } live?$"{live.App} · Monitor {live.Monitor?.Number.ToString()??"?"}"+(data.Ignored(live)?" · Ignored":live.Restricted?" · Restricted":row.Profile is null?" · Unnamed":AssignedHere(row.Profile.Id)?" · Assigned":" · Unassigned"):row.Status;
             var meta=new TextBlock{Text=summary,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Margin=new Thickness(0,3,0,0)};
             meta.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");stack.Children.Add(meta);
-            var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=row.Status,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            var item=new ListBoxItem{Content=stack,Tag=row,ToolTip=TileTip(row.Status),HorizontalContentAlignment=HorizontalAlignment.Stretch};
             OwnStyle(item,typeof(ListBoxItem));
             item.PreviewMouseRightButtonDown+=(_,_)=>{item.IsSelected=true;item.Focus();};
             item.ContextMenu=WindowMenu(row);
@@ -260,15 +260,14 @@ internal sealed partial class WorkspaceWindow : Window
         inventoryCount.Text=$"{windows.Items.Count} results"+(windows.Items.Count==0?" · No matches":"");
         AutomationProperties.SetName(windows,$"Window inventory, {windows.Items.Count} results");
         renderingInventory=false;
-        if(view!="Presets"){RenderProperties();if(view=="Workspace"&&(showLive||Current is null))RenderMap();}
+        RenderProperties();if(view=="Workspace"&&(showLive||Current is null))RenderMap();
     }
     private bool CanAct(InventoryRow row)=>row.Live is { } live&&!data.Ignored(live)&&!live.Restricted&&live.Key.Started>0;
     private bool CanRename(InventoryRow row)=>CanAct(row)||row.Live is null&&row.Profile is not null;
     private ContextMenu WindowMenu(InventoryRow row)
     {
         var menu=new ContextMenu{Style=(Style)Resources[typeof(ContextMenu)]};
-        foreach(var key in new[]{"WorkspaceSurface","WorkspaceLine","WorkspaceText","WorkspaceHover","WorkspaceAccent","WorkspaceSelected"})
-            menu.Resources[key]=Resources[key];
+        CopyPopupColors(menu);
         void Item(string title,Func<Task> action,bool enabled=true)
         {
             var item=new MenuItem{Header=title,Style=(Style)Resources[typeof(MenuItem)],IsEnabled=enabled};
@@ -361,7 +360,7 @@ internal sealed partial class WorkspaceWindow : Window
             var frame=new Border{Width=cardW,Height=cardH,BorderBrush=Outline(monitorId==display.Id),BorderThickness=new Thickness(monitorId==display.Id?3:2),CornerRadius=new CornerRadius(5),Child=monitor,ClipToBounds=true};
             Canvas.SetLeft(frame,x);Canvas.SetTop(frame,y);canvas.Children.Add(frame);
             string title=display.Name+(isOffline?" · offline":"")+(display.Primary?" · primary":"");
-            var header=new TextBlock{Text=title+" · "+display.Bounds.Width+"×"+display.Bounds.Height,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Width=Math.Max(1,cardW-12),Height=headerHeight,Padding=new Thickness(0,Math.Min(3,headerHeight*.15),0,0),ToolTip=$"{title} · {display.Bounds.Width}×{display.Bounds.Height}"};
+            var header=new TextBlock{Text=title+" · "+display.Bounds.Width+"×"+display.Bounds.Height,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=11,Width=Math.Max(1,cardW-12),Height=headerHeight,Padding=new Thickness(0,Math.Min(3,headerHeight*.15),0,0),ToolTip=TileTip($"{title} · {display.Bounds.Width}×{display.Bounds.Height}")};
             Canvas.SetLeft(header,6);Canvas.SetTop(header,0);monitor.Children.Add(header);
             AutomationProperties.SetName(frame,title);
             monitor.MouseLeftButtonDown+=(_,e)=>{monitorId=display.Id;zoneId=null;monitorOptions=zoneOptions=false;RenderMap();RenderProperties();e.Handled=true;};
@@ -381,7 +380,7 @@ internal sealed partial class WorkspaceWindow : Window
                     string? group=profile?.Details.Group;
                     bool active=windows.SelectedItem is ListBoxItem{Tag:InventoryRow selectedRow}&&selectedRow.Live?.Key==window.Key;
                     double tileW=Math.Max(1,rect.Width*ww-2),tileH=Math.Max(1,rect.Height*wh-2);
-                    var tile=new Border{BorderBrush=Outline(active),BorderThickness=new Thickness(active?2:1.5),Background=Fill(active),CornerRadius=new CornerRadius(4),Width=tileW,Height=tileH,ClipToBounds=true,ToolTip=name+(string.IsNullOrWhiteSpace(group)?"":"\n"+group),
+                    var tile=new Border{BorderBrush=Outline(active),BorderThickness=new Thickness(active?2:1.5),Background=Fill(active),CornerRadius=new CornerRadius(4),Width=tileW,Height=tileH,ClipToBounds=true,ToolTip=TileTip(name+(string.IsNullOrWhiteSpace(group)?"":"\n"+group)),
                         Child=TileContent(name,group,null,tileW,tileH)};
                     AutomationProperties.SetName(tile,"Live window: "+name);
                     tile.ContextMenu=WindowMenu(new(window,profile,name,window.Title));
@@ -409,7 +408,7 @@ internal sealed partial class WorkspaceWindow : Window
                 string compact=activeId is { } active?ProfileLabel(active):"+ Drop window";
                 string? detail=zone.Stack.Count>1?"+"+(zone.Stack.Count-1)+" in stack":activeId is { } member&&!Available(member)?"Unavailable":null;
                 double tileW=Math.Max(1,zone.Rect.Width*ww),tileH=Math.Max(1,zone.Rect.Height*wh);
-                var button=new Button{Content=TileContent(compact,profile?.Details.Group,detail,tileW,tileH),Padding=new Thickness(0),Margin=new Thickness(1),Background=Fill(zone.Id==zoneId),BorderBrush=Outline(zone.Id==zoneId),BorderThickness=new Thickness(zone.Id==zoneId?2.5:1.5),ToolTip=names,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Center,AllowDrop=true};
+                var button=new Button{Content=TileContent(compact,profile?.Details.Group,detail,tileW,tileH),Padding=new Thickness(0),Margin=new Thickness(1),Background=Fill(zone.Id==zoneId),BorderBrush=Outline(zone.Id==zoneId),BorderThickness=new Thickness(zone.Id==zoneId?2.5:1.5),ToolTip=TileTip(names),HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Center,AllowDrop=true};
                 OwnStyle(button,typeof(Button));
                 AutomationProperties.SetName(button,"Zone "+zone.Stack.Count+" windows: "+names);
                 button.Click+=(_,_)=>{if(zoneId!=zone.Id){dropMode="Stack";zoneOptions=false;}zoneId=zone.Id;monitorId=display.Id;RenderMap();RenderProperties();};

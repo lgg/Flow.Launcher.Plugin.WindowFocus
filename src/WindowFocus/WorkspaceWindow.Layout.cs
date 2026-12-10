@@ -40,7 +40,8 @@ internal sealed partial class WorkspaceWindow
         mapHost.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         mapHost.Children.Add(mapTools);
         mapScroll.PanningMode=PanningMode.Both;mapScroll.Content=canvas;AutomationProperties.SetName(mapScroll,"Monitor map");
-        mapScroll.HorizontalContentAlignment=HorizontalAlignment.Center;mapScroll.VerticalContentAlignment=VerticalAlignment.Center;
+        mapScroll.HorizontalContentAlignment=HorizontalAlignment.Stretch;mapScroll.VerticalContentAlignment=VerticalAlignment.Stretch;
+        canvas.HorizontalAlignment=HorizontalAlignment.Center;canvas.VerticalAlignment=VerticalAlignment.Center;
         mapScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto;mapScroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
         Grid.SetRow(mapScroll,1);mapHost.Children.Add(mapScroll);
         mapScroll.SizeChanged+=(_,_)=>RenderMap();
@@ -157,7 +158,7 @@ internal sealed partial class WorkspaceWindow
         Hint(head,view=="Workspace"?"Right-click for actions · Drag to a zone":"Right-click a window for quick actions.");
         DockAtTop(head);
         var searchLabel=new TextBlock{Text="Search windows",FontSize=12,Margin=new Thickness(0,4,0,0)};searchLabel.SetResourceReference(TextBlock.ForegroundProperty,"WorkspaceMuted");DockAtTop(searchLabel);
-        filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip="Search by name, app or status";DockAtTop(filter);
+        filter.MinHeight=32;filter.Padding=new Thickness(8,5,8,5);filter.ToolTip=TileTip("Search by name, app or status");DockAtTop(filter);
         var filters=new StackPanel();DockAtTop(filters);
         if(view is "Workspace" or "Windows")
             Choice(filters,"Show",new[]{"All","Named","Unnamed","New","Assigned","Unassigned","Unavailable","Needs matching","Restricted","Ignored"},inventoryFilter,next=>{inventoryFilter=next;RenderInventory();return Task.CompletedTask;});
@@ -178,7 +179,7 @@ internal sealed partial class WorkspaceWindow
     }
     private void RenderWindowDetails()
     {
-        if(view=="Ignored")
+        if(view=="Ignored"||inventoryFilter=="Ignored")
         {
             Label(right,"Ignored windows",18);Hint(right,"Select an excluded window to restore it, or manage its rules below.");
             if(windows.SelectedItem is ListBoxItem{Tag:InventoryRow ignoredRow}&&ignoredRow.Live is not null)

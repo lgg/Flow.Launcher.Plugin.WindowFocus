@@ -78,8 +78,8 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
     }
     private void Show(Identity key,int command,Func<bool> success)
     {
-        if(success())return;
         var h=Require(key);
+        if(success())return;
         Native.ShowWindowAsync(h,command);
         Wait(key,success,"The application refused the requested show state.");
     }
@@ -88,7 +88,7 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         for(int i=0;i<24;i++)
         {
             if(!WindowIdentity.IsAlive(key))throw new InvalidOperationException("The window closed or changed during the operation.");
-            if(success())return;
+            if(success()){Require(key);return;}
             Thread.Sleep(25);
         }
         throw new InvalidOperationException(error);

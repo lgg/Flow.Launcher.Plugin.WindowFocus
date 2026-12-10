@@ -81,7 +81,11 @@ internal sealed class LateWatcher : IDisposable
                     try{var report=workspace.ApplyLate(suggestion,false);if(report.Complete)applied++;else failed++;}
                     catch(Exception ex) when(ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.IO.IOException){failed++;}
                 }
-                if(suggestions.Count>4&&applied>0)dirty=true;
+                if(suggestions.Count>4&&profiles.LateConfiguration==configuration)
+                {
+                    var handled=workspace.State().LateHandled.ToHashSet(StringComparer.Ordinal);
+                    if(suggestions.Take(4).Any(s=>handled.Contains(s.Key.RecordKey)))dirty=true;
+                }
                 return applied+failed==0?"":$"Late windows: {applied} applied, {failed} failed. Open Workspace for details.";
             });
             if(!disposed&&message.Length>0)notify(message);

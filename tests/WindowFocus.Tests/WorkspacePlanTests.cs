@@ -55,6 +55,16 @@ internal static class WorkspacePlanTests
         var moved=new Fake(bounds,third,midCancel);
         var partial=WorkspaceExecution.Apply(plan,moved,s=>saved=s.ToList(),midCancel.Token);
         assert(partial.Canceled&&partial.Results.Count(r=>r.Status=="Applied")==1&&saved.Count==1,"Mid-apply cancellation keeps only the changed window snapshot");
+        using var lastCancel=new CancellationTokenSource();
+        var lastMove=new Fake(bounds,third,lastCancel);
+        bool finished=false;
+        var one=new LayoutPlan(new[]{plan.Placements[0]},Array.Empty<LayoutNotice>());
+        var lastResult=WorkspaceExecution.Apply(one,lastMove,s=>saved=s.ToList(),lastCancel.Token,_=>{finished=true;return null;});
+        assert(lastResult.Canceled&&!finished&&saved.Count==1,"Cancellation during final move skips focus and preserves undo");
+        var focusAdapter=new Fake(bounds,third);
+        var focusResult=WorkspaceExecution.Apply(one,focusAdapter,s=>saved=s.ToList(),CancellationToken.None,
+            _=>new PlacementResult(one.Placements[0].ProfileId,"Failed","Focus refused"));
+        assert(!focusResult.Complete&&focusResult.Results.Count==2&&saved.Count==1,"Post-placement focus failure is included in report without losing undo");
         using var cancel=new CancellationTokenSource();
         cancel.Cancel();
         assert(WorkspaceExecution.Apply(plan,adapter,_=>{},cancel.Token).Canceled,"Cancellation stops before placement");

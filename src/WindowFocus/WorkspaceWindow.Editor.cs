@@ -81,6 +81,7 @@ internal sealed partial class WorkspaceWindow
             if(!DialogTheme.Message("Discard current draft","Switching presets discards the current autosaved draft. Save it first to keep its changes.",dark,true)){Render();return;}
             Guid id=draft.Preset.Id;
             await worker.RunAsync(()=>service.Discard(id),Token);draft=null;changed();
+            data=await worker.RunAsync(()=>data.WithState(service.State()),Token);
         }
         selected=preset;zoneId=null;undoEdits.Clear();redoEdits.Clear();Render();
     }
@@ -106,7 +107,7 @@ internal sealed partial class WorkspaceWindow
         if(!ReplaceDraft())return;
         var name=AskName("Capture current named windows","Captured layout");if(name is null)return;
         var preset=await worker.RunAsync(()=>service.Capture(name),Token);
-        draft=new(preset,0);selected=null;zoneId=null;undoEdits.Clear();redoEdits.Clear();await Refresh();
+        draft=new(preset,0);selected=null;zoneId=null;undoEdits.Clear();redoEdits.Clear();changed();await Refresh();
     }
     private async Task Duplicate()
     {
@@ -183,7 +184,7 @@ internal sealed partial class WorkspaceWindow
         var dialog=new OpenFileDialog{Filter="Workspace preset (*.json)|*.json"};
         if(dialog.ShowDialog(this)!=true)return;
         var preset=await worker.RunAsync(()=>service.Import(dialog.FileName),Token);
-        draft=new(preset,0);selected=null;undoEdits.Clear();redoEdits.Clear();await Refresh();
+        draft=new(preset,0);selected=null;undoEdits.Clear();redoEdits.Clear();changed();await Refresh();
     }
     private async Task Export()
     {

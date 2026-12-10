@@ -113,7 +113,8 @@ internal interface IWorkspacePlacement
 }
 internal static class WorkspaceExecution
 {
-    public static LayoutReport Apply(LayoutPlan plan,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persistUndo,CancellationToken token)
+    public static LayoutReport Apply(LayoutPlan plan,IWorkspacePlacement native,Action<IReadOnlyList<PlacementSnapshot>> persistUndo,CancellationToken token,
+        Func<IReadOnlyList<PlacementResult>,PlacementResult?>? finish=null)
     {
         var results=plan.Skipped.Select(s=>new PlacementResult(s.ProfileId,"Skipped",s.Reason)).ToList();
         var undo=new List<PlacementSnapshot>();
@@ -142,6 +143,8 @@ internal static class WorkspaceExecution
                 results.Add(new(placement.ProfileId,"Failed",ex.Message));
             }
         }
+        canceled|=token.IsCancellationRequested;
+        if(!canceled&&finish?.Invoke(results) is { } finalResult)results.Add(finalResult);
         // Later stack moves may affect the z-order of earlier members. Compare all
         // captured windows only after the complete layout has been placed.
         var changed=new List<PlacementSnapshot>();

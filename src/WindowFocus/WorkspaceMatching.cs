@@ -28,13 +28,23 @@ internal static class WorkspaceMatching
         if(index<0)throw new InvalidDataException("The selected profile no longer exists.");
         if(state.Profiles.Any(p=>p.Id!=profileId&&p.Binding==window.Key.RecordKey))
             throw new InvalidDataException("This window already belongs to another profile. Unbind it first.");
+        if(state.Profiles[index].Binding!=window.Key.RecordKey)
+            ResetBindingState(state,profileId,state.Profiles[index].Binding,window.Key.RecordKey);
         state.Profiles[index]=state.Profiles[index] with{Binding=window.Key.RecordKey,Application=window.Application,WindowClass=window.WindowClass};
     }
     public static void Unbind(WorkspaceState state,Guid profileId)
     {
         int index=state.Profiles.FindIndex(p=>p.Id==profileId);
         if(index<0)throw new InvalidDataException("The selected profile no longer exists.");
+        if(state.Profiles[index].Binding is { } binding)ResetBindingState(state,profileId,binding,null);
         state.Profiles[index]=state.Profiles[index] with{Binding=null};
+    }
+    internal static void ResetBindingState(WorkspaceState state,Guid profileId,string? oldBinding,string? newBinding)
+    {
+        state.LateHandled.RemoveAll(key=>key==oldBinding||key==newBinding);
+        foreach(var zone in state.SessionStacks.Where(pair=>pair.Value==profileId).Select(pair=>pair.Key).ToArray())
+            state.SessionStacks.Remove(zone);
+        if(state.ActivePreset.HasValue)state.ActiveSession=Guid.NewGuid();
     }
     public static bool IsIgnored(IReadOnlyList<IgnoreRule> rules,Identity key,string application,string windowClass,string title)
     {

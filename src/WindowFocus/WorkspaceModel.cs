@@ -62,6 +62,16 @@ internal sealed class WorkspaceState
     public Dictionary<Guid,Guid> SessionStacks {get;set;}=new();
     public List<string> Acknowledged {get;set;}=new();
 
+    public void RememberDisplays(IReadOnlyList<DisplayReference> displays,bool keepUnreferenced=true)
+    {
+        var referenced=Presets.SelectMany(p=>p.Layouts.Select(m=>m.MonitorId).Append(p.OutsideMonitor))
+            .Concat(Draft is { } draft?draft.Preset.Layouts.Select(m=>m.MonitorId).Append(draft.Preset.OutsideMonitor):Array.Empty<string?>())
+            .OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var incoming=displays.Select(d=>d.Id).ToHashSet(StringComparer.Ordinal);
+        Displays.RemoveAll(d=>incoming.Contains(d.Id)||!referenced.Contains(d.Id));
+        Displays.AddRange(displays.Where(d=>keepUnreferenced||referenced.Contains(d.Id)));
+    }
+
     private static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool condition,string message)
     {
         if(!condition)throw new InvalidDataException(message);

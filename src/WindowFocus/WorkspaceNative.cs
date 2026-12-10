@@ -116,8 +116,11 @@ internal sealed class WorkspaceNative(DesktopService desktops,Profiles profiles,
         bool changed=false;
         Native.InPhysicalPixels(()=>{
             var h=Require(key);
+            var monitor=RequireMonitor(before.MonitorId);
             changed=(Native.IsIconic(h)||Native.IsZoomed(h)?Native.NormalBounds(h):Native.Bounds(h))!=before.Bounds||Native.IsIconic(h)!=before.Minimized||
-                (!Native.IsIconic(h)&&Native.IsZoomed(h))!=before.Maximized||Previous(h)!=before.PreviousBinding||ZIndex(h)!=before.ZOrder;
+                (!Native.IsIconic(h)&&Native.IsZoomed(h))!=before.Maximized||Previous(h)!=before.PreviousBinding||ZIndex(h)!=before.ZOrder||
+                Native.MonitorFromWindow(h,2)!=monitor.Handle||(before.OriginalWork.Valid&&before.OriginalWork!=monitor.Work)||
+                ((Native.GetWindowLongPtr(h,-20).ToInt64()&8)!=0)!=before.Topmost;
         });
         return changed;
     }

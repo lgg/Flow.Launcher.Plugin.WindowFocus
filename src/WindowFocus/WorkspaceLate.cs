@@ -28,22 +28,28 @@ internal sealed partial class WorkspaceService
         var previous=state.Undo is { } undo&&undo.Created<=now&&now-undo.Created<TimeSpan.FromHours(24)?undo:null;
         var original=previous?.Windows??new List<PlacementSnapshot>();
         var created=previous?.Created??DateTimeOffset.UtcNow;
-        profiles.EditWorkspace(s=>{
+        bool began=false;
+        void RecordAttempt(WorkspaceState s)
+        {
             RequirePreset(s,id,revision);
             if(s.ActivePreset!=id||s.ActiveRevision!=revision||s.ActiveSession!=suggestion.Session||s.LatePaused||s.Draft is not null||s.LateHandled.Contains(target.Key.RecordKey))
                 throw new InvalidOperationException("Active layout changed.");
             var bound=s.Profiles.Where(p=>p.Binding is not null).Select(p=>p.Binding!).ToHashSet(StringComparer.Ordinal);
             s.LateHandled.RemoveAll(key=>!bound.Contains(key));
             s.LateHandled.Add(target.Key.RecordKey);
-        });
+        }
         void Persist(IReadOnlyList<PlacementSnapshot> snapshots)
         {
-            if(!preset.Undo)return;
             var merged=original.Concat(snapshots.Where(x=>!original.Any(o=>o.Binding==x.Binding))).ToList();
-            profiles.EditWorkspace(s=>s.Undo=merged.Count==0?null:new(created,merged));
+            profiles.EditWorkspace(s=>{
+                if(!began)RecordAttempt(s);
+                if(preset.Undo)s.Undo=merged.Count==0?null:new(created,merged);
+            });
+            began=true;
         }
         var report=WorkspaceExecution.Apply(new(new[]{target with{Raise=false}},Array.Empty<LayoutNotice>()),adapter,Persist,CancellationToken.None);
         profiles.EditWorkspace(s=>{
+            if(!began)RecordAttempt(s);
             if(!report.Complete)s.Partial=true;
             else s.SessionStacks[zone.Id]=activeWindow?.ProfileId??suggestion.ProfileId;
         });

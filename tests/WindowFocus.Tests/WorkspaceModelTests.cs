@@ -52,6 +52,13 @@ internal static class WorkspaceModelTests
         var overlap=new WorkspacePreset(Guid.NewGuid(),"Overlap",0,new(){new("display",LayoutMode.Freeform,1,1,new(){new(Guid.NewGuid(),new(0,0,.8,.8),new()),new(Guid.NewGuid(),new(.2,.2,.8,.8),new())})});
         WorkspaceState.ValidatePreset(overlap,new HashSet<Guid>());
         Reject(()=>WorkspaceState.ValidatePreset(overlap with{Layouts=new(){overlap.Layouts[0] with{Mode=LayoutMode.Grid}}},new HashSet<Guid>()),assert,"Grid rejects overlapping freeform zones");
+        var oldDisplay=new DisplayReference("display","Saved",work,work,true);
+        var outsideDisplay=new DisplayReference("outside","Outside",work,work,false);
+        ws.Presets[0]=repeated with{Outside=OutsidePolicy.Relocate,OutsideMonitor=outsideDisplay.Id};
+        ws.Displays.AddRange(new[]{oldDisplay,outsideDisplay});
+        for(int i=0;i<150;i++)ws.RememberDisplays(new[]{new DisplayReference("session:"+i,"Current",work,work,true,false)});
+        assert(ws.Displays.Count==3&&ws.Displays.Any(d=>d.Id=="display")&&ws.Displays.Any(d=>d.Id=="outside")&&ws.Displays.Any(d=>d.Id=="session:149"),"Monitor history retains referenced disconnected displays without leaking session-only IDs");
+        ws.Validate();
         ws.Profiles.Add(ws.Profiles[0]);
         Reject(ws.Validate,assert,"Reject duplicate durable IDs");
         string folder=Path.Combine(Path.GetTempPath(),"WindowFocus-workspace-"+Guid.NewGuid().ToString("N"));

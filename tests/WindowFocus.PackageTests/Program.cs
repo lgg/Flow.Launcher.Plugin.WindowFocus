@@ -85,6 +85,8 @@ public static class Program
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hwnd,out NativeRect rect);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int width,int height,uint flags);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd,uint command);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool ShowWindowAsync(nint hwnd,int command);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] private static extern bool IsIconic(nint hwnd);
     private static bool Above(nint first,nint second)
     {
         for(int i=0;i<10000&&(second=GetWindow(second,3))!=0;i++)
@@ -482,6 +484,22 @@ public static class Program
                 try{Call("Stack",-1,null,(Guid?)zoneId);}
                 catch(TargetInvocationException ex) when(ex.InnerException is InvalidOperationException){displacedStackRejected=true;}
                 Assert(displacedStackRejected,"Stack navigation refuses to raise an approved but displaced window");
+
+                // Give the minimized fixture an identifiable predecessor, rather than relying
+                // on the unrelated shell/host windows present on the runner's desktop.
+                ShowWindowAsync(secondHwnd,7);
+                PumpUntil(()=>IsIconic(secondHwnd),"Original fixture becomes minimized");
+                Assert(SetWindowPos(hwnd,0,0,0,0,0,0x13)&&SetWindowPos(secondHwnd,hwnd,0,0,0,0,0x13),"Arrange known predecessor for minimized original");
+                PumpUntil(()=>GetWindow(secondHwnd,3)==hwnd,"Minimized original has a verified stack neighbor");
+                var minimizedApply=Call("Apply",stackPresetId,lateRevision,CancellationToken.None)!;
+                Assert((bool)Property(minimizedApply,"Complete")&&!IsIconic(secondHwnd),"Explicit Apply restores minimized stack fixture");
+                var beforeUndo=Property(Call("State")!,"Undo");
+                var minimizedOriginal=Items(beforeUndo,"Windows").Single(x=>(string)Property(x,"Binding")==secondBinding);
+                Assert((bool)Property(minimizedOriginal,"Minimized")&&(string)Property(minimizedOriginal,"PreviousBinding")== (string)Property(Property(FindLive(hwnd),"Key"),"RecordKey"),"Write-ahead snapshot records minimized state and exact predecessor");
+                var undoErrors=((System.Collections.IEnumerable)Call("Undo")!).Cast<string>().ToArray();
+                var remainingUndo=Property(Call("State")!,"Undo");
+                Assert(IsIconic(secondHwnd)&&GetWindow(secondHwnd,3)==hwnd,"Undo restores minimized show state before verifying real stack order");
+                Assert(remainingUndo is null||!Items(remainingUndo,"Windows").Any(x=>(string)Property(x,"Binding")==secondBinding),"Verified minimized original is consumed: "+string.Join("; ",undoErrors));
 
                 Assert(hostApi.Errors.IsEmpty,"Workspace actions complete without logged plugin exceptions");
                 hostWindow.Close();

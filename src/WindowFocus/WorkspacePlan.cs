@@ -163,13 +163,12 @@ internal static class WorkspaceExecution
         // Later stack moves may affect the z-order of earlier members. Compare all
         // captured windows only after the complete layout has been placed.
         var changed=new List<PlacementSnapshot>();
-        foreach(var before in undo)
+        foreach(var (placement,before) in originals)
         {
             try{if(native.Changed(before))changed.Add(before);}
             catch(Exception ex) when(IsExpected(ex))
             {
                 changed.Add(before);
-                var placement=originals.First(x=>x.Before.Binding==before.Binding).Placement;
                 results.Add(new(placement.ProfileId,"Failed","Could not verify original window after placement: "+ex.Message));
             }
         }

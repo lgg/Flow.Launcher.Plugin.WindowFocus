@@ -14,7 +14,7 @@ internal sealed record IgnoreRule(Guid Id,IgnoreKind Kind,string Pattern,bool En
 internal sealed record NormalRect(double X,double Y,double Width,double Height)
 {
     public bool Valid => double.IsFinite(X)&&double.IsFinite(Y)&&double.IsFinite(Width)&&double.IsFinite(Height)
-        && X>=0 && Y>=0 && Width>0 && Height>0 && X+Width<=1.000000001 && Y+Height<=1.000000001;
+        && X>=0 && X<1 && Y>=0 && Y<1 && Width>0 && Height>0 && X+Width>X && Y+Height>Y && X+Width<=1.000000001 && Y+Height<=1.000000001;
     public Area ToPixels(Area work,int gap=0)
     {
         if(!Valid || !work.Valid || gap<0 || gap>200)throw new InvalidDataException("Invalid placement geometry.");

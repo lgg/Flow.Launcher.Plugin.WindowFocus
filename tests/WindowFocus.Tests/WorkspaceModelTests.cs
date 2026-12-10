@@ -24,6 +24,7 @@ internal static class WorkspaceModelTests
         var capture=NormalRect.Capture(new(-1100,-800,-500,-350),work);
         assert(capture.ToPixels(work)==new Area(-1001,-700,-500,-350),"Capture clips spanning windows");
         Reject(()=>new NormalRect(double.NaN,0,1,1).ToPixels(work),assert,"Reject nonfinite geometry");
+        assert(!new NormalRect(1,0,1e-12,1).Valid&&!new NormalRect(.5,0,double.Epsilon,1).Valid,"Reject zones with no representable interior before freeform dragging");
         Reject(()=>WorkspaceGeometry.Merge(new[]{grid[0],grid[6]}),assert,"Reject noncontiguous merge");
         var id=Guid.NewGuid();
         var ws=new WorkspaceState();

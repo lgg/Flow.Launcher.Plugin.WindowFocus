@@ -16,6 +16,7 @@ internal static class WorkspaceModelTests
         var weightedLayout=new MonitorLayout("display",LayoutMode.Freeform,1,2,weighted,ColumnWeights:new(){1,3});
         assert(WorkspaceGeometry.Snap(new(.23,0,.76,1),weightedLayout)==new NormalRect(.25,0,.75,1),"Freeform snap uses weighted grid edges");
         Reject(()=>WorkspaceGeometry.Grid(1,2,null,new[]{double.Epsilon,double.MaxValue}),assert,"Reject grid proportions that round to an empty cell");
+        Reject(()=>WorkspaceState.ValidatePreset(new(Guid.NewGuid(),"Bad weights",0,new(){weightedLayout with{ColumnWeights=new(){double.Epsilon,double.MaxValue}}}),new HashSet<Guid>()),assert,"Imported presets reject collapsed grid weights before UI interaction");
         var merged=WorkspaceGeometry.Merge(weighted);
         assert(merged.Rect==new NormalRect(0,0,1,1),"Merge contiguous grid");
         var split=WorkspaceGeometry.Split(merged,true,.25);

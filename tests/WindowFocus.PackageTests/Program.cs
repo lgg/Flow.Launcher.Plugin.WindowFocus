@@ -533,7 +533,7 @@ public static class Program
                 if(retained)
                 {
                     Assert(undoErrors.Length>0,"Incomplete real Undo reports failure rather than success");
-                    Assert(Items(beforeUndo,"Windows").SequenceEqual(Items(remainingUndo,"Windows")),"Incomplete real Undo retains the entire original recovery batch");
+                    Assert(remainingUndo is not null&&Items(beforeUndo,"Windows").SequenceEqual(Items(remainingUndo,"Windows")),"Incomplete real Undo retains the entire original recovery batch");
                 }
                 else
                     Assert(exactOrder&&undoErrors.Length==0,"Consumed minimized recovery entry has independently verified original order");

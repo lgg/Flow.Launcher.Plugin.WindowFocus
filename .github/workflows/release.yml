@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'tests/**'
       - '.github/workflows/release.yml'
+      - 'LICENSE'
       - 'THIRD-PARTY-NOTICES.md'
       - 'licenses/**'
   workflow_dispatch:
@@ -39,6 +40,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           dotnet publish src/WindowFocus/WindowFocus.csproj -c Release -p:TreatWarningsAsErrors=true --self-contained false -o artifacts/WindowFocus
           if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
+          Copy-Item LICENSE artifacts/WindowFocus/
           Copy-Item THIRD-PARTY-NOTICES.md artifacts/WindowFocus/
           Copy-Item -Recurse licenses artifacts/WindowFocus/
           $plugin = Get-Content src/WindowFocus/plugin.json -Raw | ConvertFrom-Json
@@ -47,15 +49,15 @@ jobs:
           $dllVersion = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path (Join-Path artifacts/WindowFocus $plugin.ExecuteFileName)).Path).Version.ToString(3)
           if ($dllVersion -ne $plugin.Version) { throw 'Assembly version mismatch' }
           if ($plugin.MinimumAppVersion -ne '2.1.4') { throw 'Unexpected minimum Flow Launcher version' }
-          foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath, 'VirtualDesktop.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Flow.Launcher.Plugin.WindowFocus.deps.json')) {
+          foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath, 'VirtualDesktop.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Flow.Launcher.Plugin.WindowFocus.deps.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'licenses/Slions.VirtualDesktop.txt')) {
             if (!(Test-Path (Join-Path artifacts/WindowFocus $file))) { throw "Missing $file" }
           }
           if (Test-Path artifacts/WindowFocus/Flow.Launcher.Plugin.dll) { throw 'Host SDK assembly must not be bundled' }
-          $zip = "WindowFocus-$($plugin.Version).zip"
+          $zip = "Flow.Launcher.Plugin.WindowFocus.zip"
           Compress-Archive -Path artifacts/WindowFocus/* -DestinationPath "artifacts/$zip"
           $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "artifacts/$zip").Path)
           try {
-            foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath, 'VirtualDesktop.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Flow.Launcher.Plugin.WindowFocus.deps.json')) {
+            foreach ($file in @('plugin.json', $plugin.ExecuteFileName, $plugin.IcoPath, 'VirtualDesktop.dll', 'Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll', 'Flow.Launcher.Plugin.WindowFocus.deps.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'licenses/Slions.VirtualDesktop.txt')) {
               if (!($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq $file.Replace('\', '/') })) { throw "Invalid ZIP layout: $file" }
             }
             $root = (Resolve-Path artifacts/WindowFocus).Path
@@ -110,8 +112,8 @@ jobs:
         with:
           name: windowfocus-validated
           path: |
-            artifacts/WindowFocus-*.zip
-            artifacts/WindowFocus-*.zip.sha256
+            artifacts/Flow.Launcher.Plugin.WindowFocus.zip
+            artifacts/Flow.Launcher.Plugin.WindowFocus.zip.sha256
             artifacts/validation.json
           if-no-files-found: error
           retention-days: 7
@@ -138,7 +140,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Unable to identify release tree' }
           $plugin = Get-Content src/WindowFocus/plugin.json -Raw | ConvertFrom-Json
           $version = $plugin.Version
-          $zip = "WindowFocus-$version.zip"
+          $zip = "Flow.Launcher.Plugin.WindowFocus.zip"
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
             $candidates = @([pscustomobject]@{ id=$env:GITHUB_RUN_ID; head_sha=$env:GITHUB_SHA })
           } else {

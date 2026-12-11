@@ -112,7 +112,7 @@ ghpm install lgg/Flow.Launcher.Plugin.WindowFocus
       <td>Search by app, title or alias</td>
     </tr>
     <tr>
-      <td><code>wf "Sub Router"</code></td>
+      <td><code>wf "Project notes"</code></td>
       <td>Search for a phrase</td>
     </tr>
     <tr>
@@ -201,7 +201,9 @@ Settings are stored in `%LOCALAPPDATA%\WindowFocus\settings.json`. Version 2.0 a
 
 <h2 align="center">Usage</h2>
 
-Press **Enter** to focus a search result.
+### Find and switch windows
+
+Open Flow Launcher and enter `wf` to list windows. Type a window title, app name or alias to narrow the results, then select the desired window and press **Enter** to focus it.
 
 ### Rename windows
 
@@ -222,6 +224,8 @@ The separate light/dark rename dialog is available in plugin settings. Monitor 1
 ---
 
 <h2 align="center">Workspaces</h2>
+
+### Create and apply a workspace layout
 
 1. Name the windows using `wf rename`.
 2. Open `wf workspace` and choose **New**, **Capture** or a saved layout.
